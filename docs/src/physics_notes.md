@@ -64,13 +64,12 @@ Two departures from the published law:
 - `f2` is floored at 1. Eq. 9 is bounded above but not below, so it would *soften* grains
   finer than 0.2 mm. The gate admits no grain that fine, so the floor binds only for a direct
   call of the viscosity with the factor forced on.
-- `:Crocus` hands firn to an accumulation-driven law: by default `:Arthern`, under the
-  `:rate_match` rule from 300 kg m⁻³, with the calibration factors below at the values of
-  `CROCUS_FIRN_CALIBRATION`. Eq. 7 is fitted to a 1–2 m alpine snowpack and `exp(b_η·ρ)`
-  saturates in firn: unblended, the law gives 0.7–0.8× `:Arthern`'s compaction rate in the
-  top few metres but only 0.02–0.09× below 20 m. The Community Firn Model hands off at
-  450 kg m⁻³ under the `:density` rule (`CROCUS_HYBRID_DENSITY`). The handover is a branch rather than a weighted
-  blend, since neither paper prescribes a blending function. `crocus_handoff_density` and
+- `:Crocus` hands firn to an accumulation-driven law: by default the published `:GSFC2020`
+  (Medley et al., 2022), under the `:density` rule from 450 kg m⁻³, the Community Firn Model's
+  threshold (`CROCUS_HYBRID_DENSITY`). Eq. 7 is fitted to a 1–2 m alpine snowpack and
+  `exp(b_η·ρ)` saturates in firn: unblended, the law gives 0.7–0.8× `:Arthern`'s compaction rate
+  in the top few metres but only 0.02–0.09× below 20 m. The handover is a branch rather than a
+  weighted blend, since neither paper prescribes a blending function. `crocus_handoff_density` and
   `crocus_handoff_law` (`:Arthern` or `:GSFC2020`) set where and to what. With
   `crocus_handoff_rule = :rate_match` a cell above the handoff density takes whichever law
   compacts it faster, so the switch falls where the two rates cross and carries no step in
@@ -82,24 +81,18 @@ Two departures from the published law:
   change its temperature and accumulation sensitivity about a reference climate (258.15 K,
   600 kg m⁻² yr⁻¹) at which they leave the rate unchanged, and `crocus_overburden_factor`
   scales the Crocus viscous strain rate above 350 kg m⁻³, ramped in from 300.
-- The default handoff and factors (`CROCUS_FIRN_CALIBRATION`), with the default wind packing
-  (`blowing_snow_method = :Keenan2021`, `redeposition_temperature_taper`,
-  `drift_fetch_length = 250`), are the rate-matched `:Arthern` configuration that passes the
-  GEMB v2.0 paper's firn decision rule with the lowest bulk-density error at the time of
-  measurement,
-  on 244 firn cores at 133 sites (98 on the Greenland and Antarctic ice sheets from SUMup
-  2025, 35 on glaciers and ice caps), each core's snowfall matched to its measured
-  accumulation and its column at least 100 m deep. The rule asks for a lower objective than
-  the published handoff in at least 95 % of site resamples, no region degraded past its
-  bound, an activation energy of at least 45 kJ mol⁻¹, a median firn-air-content bias to 10
-  and 20 m within ±0.2 m on the glaciers and on the ice sheets (the quantity altimetry
-  converts a height change through), and seasonal snow density no resolvably worse (SNOTEL,
-  WGMS winter pits). Its objective is 2.51 against the published handoff's 5.36, and its
-  mean absolute 0–1 m density error on the ice sheets is 38 kg m⁻³, against 91 without wind
-  packing at the same rates; no depth bin is resolvably worse. Its median 20 m
-  firn-air-content bias is −0.11 m on the glaciers and −0.20 m on the ice sheets. The handoff
-  law's creep activation energy is 50.1 kJ mol⁻¹, above the lowest measured value for firn
-  creep. The rates are a best-performing set, not physically identified values.
+- The defaults (`CROCUS_FIRN_CALIBRATION` with `new_snow_wind_factor = 1.75` and no wind
+  packing) are the final firn calibration of the GEMB v2.0 paper, on ERA5-Land corrected
+  toward on-ice weather stations. The handoff keeps the published `:GSFC2020` law and rates;
+  only two factors are fitted. `new_snow_wind_factor` (1.75) makes snow deposited in wind
+  denser, and `crocus_overburden_factor` (0.7) slows the Crocus compaction of near-surface firn.
+  Both are needed: a denser deposit alone makes the whole column too dense, and slower
+  compaction alone makes the top metre lighter still. They were chosen on a 30-point grid by a
+  rule fixed beforehand: the settings within 0.03 m of the lowest layered firn-air-content error
+  over the ice-sheet cores, and among those the smallest median top-metre density bias. On the
+  ice-sheet cores the median top-metre bias is −13 kg m⁻³ against −77 with the published
+  factors, and the median 20 m firn-air-content bias is −0.03 m; on the independent glacier
+  cores it is −0.04 m. The factors are a best-performing set, not physically identified values.
 
 The paper's `c_η = 250` and its `f2`, with Crocus's gate, are used, where the Community Firn
 Model hardcodes `f2 = 4` and adopts van Kampenhout et al. (2017)'s retuned `c_η = 358`.
@@ -241,7 +234,7 @@ every setting but `:FlannerZender2006`. Because `:ArthernB` densification goes a
 | `:vanKampenhout2017` | `ρ_T(T_air) + 266.861·(½(1 + tanh(U₁₀/5)))^8.8`, van Kampenhout et al. (2017) eqs. 2–4 |
 | `:vanKampenhout2017SNOTEL` (default) | `56 + 0.85·(clamp(ΔT, −8, 2) + 15)^1.5 + ρ_W(U₁₀)`: the vK17 form refitted to SNOTEL snowfall days |
 
-In both `:vanKampenhout2017` forms, `new_snow_wind_factor` (default 1, the published amplitude)
+In both `:vanKampenhout2017` forms, `new_snow_wind_factor` (default 1.75, the GEMB v2.0 firn calibration; 1 is the published amplitude)
 multiplies the wind term `ρ_W(U₁₀)`; 0 removes it.
 
 `:Pahaut` is Pahaut (1975) as implemented in Crocus, via Lafaysse et al. (2026) eq. 35. It is

@@ -28,9 +28,10 @@ end
 @testset "vanKampenhout2017SNOTEL: fresh_snow_density" begin
     mp = GEMB.ModelParameters(new_snow_method=:vanKampenhout2017SNOTEL)
     @test_nowarn GEMB.validate_parameters(mp)
-    # Wind term carried to 10 m as for :vanKampenhout2017.
+    # Wind term carried to 10 m as for :vanKampenhout2017, scaled by `new_snow_wind_factor`.
+    f = mp.new_snow_wind_factor
     for (T, U, z) in ((263.15, 0.0, 10.0), (268.15, 6.0, 2.0), (272.15, 12.0, 3.5))
-        ρW = GEMB.vankampenhout_density_wind(GEMB.wind_speed_10m(U, z, GEMB.Z0_SNOW_DRY))
+        ρW = f * GEMB.vankampenhout_density_wind(GEMB.wind_speed_10m(U, z, GEMB.Z0_SNOW_DRY))
         @test GEMB.fresh_snow_density(mp, 250.0, 200.0, 3.0, T, U; wind_observation_height=z) ≈
               GEMB.snotel_density_temperature(T) + ρW rtol = 1e-14
     end
@@ -46,7 +47,7 @@ end
         temperature_observation_height=2.0, wind_observation_height=2.0)
     out = GEMB.calculate_accumulation(fill(260.0, n), fill(0.1, n), fill(300.0, n), zeros(n),
         fill(0.5, n), zeros(n), fill(0.5, n), zeros(n), zeros(n), zeros(n), cfs, mp, true)
-    expected = GEMB.snotel_density_temperature(262.0) +
+    expected = GEMB.snotel_density_temperature(262.0) + mp.new_snow_wind_factor *
                GEMB.vankampenhout_density_wind(GEMB.wind_speed_10m(2.0, 2.0, GEMB.Z0_SNOW_DRY))
     @test out[3][1] ≈ expected rtol = 1e-14
     @test out[2][1] ≈ 30.0 / expected rtol = 1e-14

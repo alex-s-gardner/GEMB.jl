@@ -140,40 +140,46 @@ const GSFC2020_ACTIVATION_ENERGY = (59500.0, 56870.0)
     CROCUS_FIRN_CALIBRATION
 
 The default Crocus firn handoff and its calibration factors (`ModelParameters` fields
-`crocus_handoff_*` and `crocus_overburden_factor`): `:Crocus` hands firn to `:Arthern` under
-`:rate_match` from 300 kg m-3, with the rate factors of the firn-core calibration of the GEMB
-v2.0 paper. The calibration was made with `CROCUS_FIRN_WIND_PACKING`, so the factors assume
-it. The handoff law's creep activation energy,
-`ARTHERN_ACTIVATION_ENERGY + crocus_handoff_activation_energy_shift` = 50.1 kJ mol-1, is above
-the lowest measured value for firn creep (45 kJ mol-1) and the grain-growth energy
-(`GRAIN_GROWTH_EG`, 42.4 kJ mol-1). `CROCUS_PUBLISHED_HANDOFF` is the same fields at the published
-laws.
+`crocus_handoff_*` and `crocus_overburden_factor`), from the firn-core calibration of the GEMB
+v2.0 paper: `:Crocus` hands firn to the published `:GSFC2020` law (Medley et al., 2022) from
+450 kg m-3 under the `:density` rule, with every handoff rate factor at its published value, and
+the Crocus overburden compaction scaled by `crocus_overburden_factor = 0.7`. It was fitted together
+with `new_snow_wind_factor = 1.75` and with wind packing off (`CROCUS_FIRN_WIND_PACKING`), so the
+factors assume both. `CROCUS_PUBLISHED_HANDOFF` is the same fields at the published laws; it
+differs from this set only in `crocus_overburden_factor`.
 """
 const CROCUS_FIRN_CALIBRATION = (;
-    crocus_handoff_density = 300.0,
-    crocus_handoff_law = :Arthern,
-    crocus_handoff_rule = :rate_match,
-    crocus_handoff_k0 = 0.616702,
-    crocus_handoff_k1 = 0.665705,
-    crocus_handoff_activation_energy_shift = -9858.14,
-    crocus_handoff_accumulation_exponent_scale = 0.845621,
-    crocus_handoff_stage_density = 545.319,
-    crocus_overburden_factor = 1.0,
+    crocus_handoff_density = 450.0,
+    crocus_handoff_law = :GSFC2020,
+    crocus_handoff_rule = :density,
+    crocus_handoff_k0 = 1.0,
+    crocus_handoff_k1 = 1.0,
+    crocus_handoff_activation_energy_shift = 0.0,
+    crocus_handoff_accumulation_exponent_scale = 1.0,
+    crocus_handoff_stage_density = 550.0,
+    crocus_overburden_factor = 0.7,
 )
+
+"""
+    NEW_SNOW_WIND_FACTOR_CALIBRATION
+
+The default `new_snow_wind_factor`: the factor on the wind term of the fresh-snow density from
+the firn-core calibration of the GEMB v2.0 paper, fitted together with `CROCUS_FIRN_CALIBRATION`.
+"""
+const NEW_SNOW_WIND_FACTOR_CALIBRATION = 1.75
 
 """
     CROCUS_FIRN_WIND_PACKING
 
 The default wind packing (`ModelParameters` fields `blowing_snow_method`, `drift_fetch_length`
 and `redeposition_temperature_taper`), the setting `CROCUS_FIRN_CALIBRATION` was calibrated
-with: the Keenan et al. (2021) erosion–redeposition (eqs. 3–4) with the Walter et al. (2024)
-temperature taper (`redeposition_temperature_factor`), at a fetch length `L` of 250 m.
-Keenan et al. choose `L` = 10 m, the scale of sastrugi and barchan dunes, and call it a tuning
-parameter; 250 m is the firn-core calibration of the GEMB v2.0 paper with the taper on.
-`blowing_snow_method = :none` turns wind packing off.
+with: no wind packing (`blowing_snow_method = :none`). Wind enters the near-surface density
+through the fresh-snow wind term instead (`new_snow_wind_factor`). `drift_fetch_length` and
+`redeposition_temperature_taper` are read only under `:Keenan2021`; their values here (250 m and
+the Walter et al., 2024, temperature taper) are the ones that scheme was tested with.
 """
 const CROCUS_FIRN_WIND_PACKING = (;
-    blowing_snow_method = :Keenan2021,
+    blowing_snow_method = :none,
     drift_fetch_length = 250.0,
     redeposition_temperature_taper = true,
 )
