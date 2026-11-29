@@ -707,9 +707,8 @@ The first two err toward stiffening, the third toward softening.
     CROCUS_HYBRID_DENSITY
 
 The density [kg m-3] at which `:Crocus` hands a cell to `:GSFC2020` under the `:density` rule
-with the published rates: the Community Firn Model's threshold. GEMB's default handoff is
-`CROCUS_FIRN_CALIBRATION` (`:rate_match` from 300 kg m-3); this value is the published reference
-it is compared with.
+with the published rates: the Community Firn Model's threshold, and GEMB's default handoff
+(`CROCUS_FIRN_CALIBRATION`).
 
 Eq. 7 is fitted to a 1-2 m alpine snowpack, and `exp(bη·ρ)` reaches ~1e9 at ρ = 900: on a
 Greenland firn profile the pure law gives 0.7-0.8 of `:Arthern`'s compaction rate in the top

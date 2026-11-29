@@ -14,16 +14,16 @@
 #   and the radiation inputs but not the liquid-water paths. A change to `test_1` in
 #   GEMB_ClimateForcing.jl moves these values without anything in GEMB.jl changing.
 # - The maritime site of `synthetic_maritime_forcing.jl` (hourly, 4 years, no spin-up):
-#   seasonal snow over ice with 1300 kg m-2 yr-1 of rain, 1748 of melt, 586 of refreeze and
-#   2496 of runoff, under a varying solar zenith angle and cloud optical thickness. It sees the
+#   seasonal snow over ice with 1300 kg m-2 yr-1 of rain, 1712 of melt, 613 of refreeze and
+#   2434 of runoff, under a varying solar zenith angle and cloud optical thickness. It sees the
 #   rain, pore-water, refreeze, runoff and vapor-phase paths and the albedo's zenith and cloud
 #   terms. The forcing is closed-form and lives in this repository.
 # - The thin-snow site of `synthetic_thin_snow_forcing.jl` (hourly, 90 spring days at 72° N, no
 #   spin-up, `albedo_ice = 0.30`): repeated light snowfall on bare dark ice that coarsens and
 #   melts off within days, with the sun at least 50° from the zenith and a cloud optical
 #   thickness of at least 3. Thin coarse snow over ice puts the albedo on the `A < 1` branch of
-#   Gardner & Sharp (2010) eq. 13, which the other two sites barely reach. 3041 kg m-2 of melt
-#   and 3242 of runoff from 253 of precipitation.
+#   Gardner & Sharp (2010) eq. 13, which the other two sites barely reach. 2749 kg m-2 of melt
+#   and 2941 of runoff from 253 of precipitation.
 #
 # The tolerances come from measured variability, on arm64 macOS with Julia 1.12.7:
 #
@@ -77,9 +77,9 @@ mass_tol(reference) = max(MASS_RTOL * abs(reference), MASS_ATOL_FLOOR)
     # appears here this fails rather than leaving the pins watching the wrong field.
     @test sum(parent(output[:runoff])) == 0.0
 
-    @test mean_albedo ≈ 0.855901 atol = ALBEDO_ATOL
-    @test total_melt ≈ 278.142188 atol = mass_tol(278.142188)
-    @test total_refreeze ≈ 277.984653 atol = mass_tol(277.984653)
+    @test mean_albedo ≈ 0.855082 atol = ALBEDO_ATOL
+    @test total_melt ≈ 275.617173 atol = mass_tol(275.617173)
+    @test total_refreeze ≈ 275.755414 atol = mass_tol(275.755414)
 end
 
 @testset "Synthetic regression: maritime site (rain, refreeze, runoff)" begin
@@ -94,12 +94,12 @@ end
     @test total(:runoff) > 0.5 * total(:precipitation)
     @test total(:refreeze) > 0.15 * total(:precipitation)
 
-    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.852700 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 6992.892604 atol = mass_tol(6992.892604)
+    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.854818 atol = ALBEDO_ATOL
+    @test total(:melt) ≈ 6849.760136 atol = mass_tol(6849.760136)
     @test total(:rain) ≈ 5195.191007 atol = mass_tol(5195.191007)
-    @test total(:refreeze) ≈ 2345.9334 atol = mass_tol(2345.9334)
-    @test total(:runoff) ≈ 9979.041403 atol = mass_tol(9979.041403)
-    @test total(:evaporation_condensation) ≈ 275.278017 atol = mass_tol(275.278017)
+    @test total(:refreeze) ≈ 2451.141966 atol = mass_tol(2451.141966)
+    @test total(:runoff) ≈ 9737.166713 atol = mass_tol(9737.166713)
+    @test total(:evaporation_condensation) ≈ 273.384321 atol = mass_tol(273.384321)
 end
 
 @testset "Synthetic regression: thin snow over dark ice at low sun" begin
@@ -114,10 +114,10 @@ end
     # The premise of this site: the snow melts off and the ice beneath melts too.
     @test total(:melt) > total(:precipitation)
 
-    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.546238 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 3026.092563 atol = mass_tol(3026.092563)
-    @test total(:refreeze) ≈ 17.442725 atol = mass_tol(17.442725)
-    @test total(:runoff) ≈ 3226.368321 atol = mass_tol(3226.368321)
+    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.581278 atol = ALBEDO_ATOL
+    @test total(:melt) ≈ 2748.821093 atol = mass_tol(2748.821093)
+    @test total(:refreeze) ≈ 19.657800 atol = mass_tol(19.657800)
+    @test total(:runoff) ≈ 2941.203768 atol = mass_tol(2941.203768)
 end
 
 @testset "Synthetic regression: tolerance policy" begin

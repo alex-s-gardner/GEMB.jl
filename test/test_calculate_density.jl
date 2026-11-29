@@ -932,11 +932,13 @@ end
     for (k, v) in pairs(GEMB.CROCUS_FIRN_CALIBRATION)
         @test getfield(mp0, k) == v
     end
-    @test mp0.crocus_handoff_rule === :rate_match && mp0.crocus_handoff_law === :Arthern
-    # The handoff law's activation energy stays above the lowest measured value for firn creep.
-    @test GEMB.ARTHERN_ACTIVATION_ENERGY + mp0.crocus_handoff_activation_energy_shift >= 45000.0
-    # The published handoff sets the same fields.
+    @test mp0.crocus_handoff_rule === :density && mp0.crocus_handoff_law === :GSFC2020
+    @test mp0.crocus_overburden_factor == 0.7
+    @test mp0.new_snow_wind_factor == GEMB.NEW_SNOW_WIND_FACTOR_CALIBRATION == 1.75
+    # The published handoff sets the same fields, and differs only in the overburden factor.
     @test keys(GEMB.CROCUS_PUBLISHED_HANDOFF) == keys(GEMB.CROCUS_FIRN_CALIBRATION)
+    @test Base.structdiff(GEMB.CROCUS_PUBLISHED_HANDOFF, (; crocus_overburden_factor = 0)) ==
+          Base.structdiff(GEMB.CROCUS_FIRN_CALIBRATION, (; crocus_overburden_factor = 0))
     @test initialize_parameters().crocus_overburden_factor == mp0.crocus_overburden_factor
 end
 

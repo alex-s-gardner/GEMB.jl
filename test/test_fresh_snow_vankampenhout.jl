@@ -89,7 +89,9 @@ end
 end
 
 @testset "vanKampenhout2017: fresh_snow_density and the 10 m wind" begin
-    mp = GEMB.ModelParameters(new_snow_method=:vanKampenhout2017, densification_method=:Crocus)
+    # The published amplitude of the wind term, which the closed forms below are.
+    mp = GEMB.ModelParameters(new_snow_method=:vanKampenhout2017, densification_method=:Crocus,
+                              new_snow_wind_factor=1.0)
     @test GEMB.validate_parameters(mp) === nothing
 
     setprecision(BigFloat, 256) do
@@ -147,7 +149,7 @@ end
 
 @testset "vanKampenhout2017: calculate_accumulation opens a cell at the formula density" begin
     mp = GEMB.ModelParameters(new_snow_method=:vanKampenhout2017, densification_method=:Crocus,
-        column_dzmin=0.05)
+        column_dzmin=0.05, new_snow_wind_factor=1.0)
     n = 5
     # 2 m wind over a dry snow surface: calculate_accumulation passes the forcing height and
     # the roughness of the surface cell (dry, below ice density -> Z0_SNOW_DRY).

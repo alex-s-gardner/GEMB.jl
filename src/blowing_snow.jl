@@ -45,10 +45,9 @@ implementation to check against; the SURFEX source (`src/SURFEX/snowcro.F90:4685
 constants in `src/SURFEX/modd_snow_par.F90:290-326`) is what the port was verified line by
 line against.
 
-The default is `CROCUS_FIRN_WIND_PACKING`, the `:Keenan2021` redeposition with its
-temperature taper; `drift_rate = 0.0` and `blowing_snow_sublimation = false`, so no
-blowing-snow path removes mass by default. `blowing_snow_method = :none` turns wind packing
-off and leaves output bit-identical to a run without the term.
+The default is `CROCUS_FIRN_WIND_PACKING`, no wind packing (`blowing_snow_method = :none`),
+which leaves output bit-identical to a run without the term; `drift_rate = 0.0` and
+`blowing_snow_sublimation = false`, so no blowing-snow path removes mass by default.
 
 # References
 - Guyomarc'h, G. & Mérindol, L. (1998). Validation of an application for forecasting blowing

@@ -271,12 +271,12 @@ end
     m(c) = sum(c.density .* c.dz)
     @test m(a) ≈ m(c0) rtol = 1e-13
     @test m(b) ≈ m(c0) rtol = 1e-13
-    # The defaults: the tapered scheme at the calibrated fetch.
+    # The defaults: no wind packing; the fetch and taper are those `:Keenan2021` is tested with.
     mp_d = GEMB.ModelParameters()
     for (k, v) in pairs(GEMB.CROCUS_FIRN_WIND_PACKING)
         @test getfield(mp_d, k) == v
     end
     @test GEMB.CROCUS_FIRN_WIND_PACKING ==
-          (; blowing_snow_method = :Keenan2021, drift_fetch_length = 250.0,
+          (; blowing_snow_method = :none, drift_fetch_length = 250.0,
              redeposition_temperature_taper = true)
 end
