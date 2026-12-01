@@ -211,6 +211,26 @@ end
         impurity_scavenging_efficiency = -0.1)
 end
 
+@testset "a cell's effective loading is held at IMPURITY_EFFECTIVE_CELL_MAX" begin
+    cmax = GEMB.IMPURITY_EFFECTIVE_CELL_MAX
+    # A cell that has melted to a sliver keeps its load, which would put it far above the cap;
+    # the cell below receives the load of a cell that melted out.
+    M = [1e-3, 5.0]; water = zeros(2)
+    bc = [0.0, 0.0]; m = [10.0, 3000.0 * 5.0]
+    GEMB._scavenge_impurities!(bc, m, M, water, zeros(3), zeros(2), 0.0)
+    @test bc == [cmax, cmax]
+    @test m ≈ [cmax * 1e-3, cmax * 5.0]
+    # Loads under the cap are untouched.
+    bc = [0.0, 0.0]; m = [0.5e-3, 50.0]
+    GEMB._scavenge_impurities!(bc, m, M, water, zeros(3), zeros(2), 0.0)
+    @test bc ≈ [0.5, 10.0]
+    # An areal (retained) load is held at `retained_max`.
+    bc = [0.0, 0.0]; m = [100.0, 0.0]
+    GEMB._scavenge_impurities!(bc, m, M, water, zeros(3), zeros(2), 0.0; per_matrix_mass = false,
+                               retained_max = 20.0)
+    @test bc == [20.0, 0.0]
+end
+
 @testset "calculate_melt scavenges each class at its own efficiency" begin
     # Warm surface over a column that drains to an ice layer; instantaneous runoff, so impurity
     # leaves the column only with runoff.

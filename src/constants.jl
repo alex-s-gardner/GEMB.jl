@@ -321,6 +321,20 @@ const DENSITY_FIRN_TOLERANCE = 0.5     # [kg m-3]
 # nothing and each iteration costs a full sweep of the forcing series.
 const ALBEDO_FIXED_POINT_TOLERANCE = 1e-4
 
+"""
+    IMPURITY_EFFECTIVE_CELL_MAX
+
+Largest effective impurity loading [ppmw] a cell holds, mobile (`impurity_effective`) or, per the
+albedo depth, retained (`impurity_effective_retained / albedo_impurity_depth`); an albedo update sets
+at most `IMPURITY_EFFECTIVE_MAX`, which is lower. Melting ice keeps
+its impurity, so a thin cell on ice that melts and is buried again concentrates its load without
+limit; held at this value, the excess is lost from the column. At 1000 ppmw the Gardner & Sharp
+(2010) albedo is at its dark limit for every grain radius (0.14–0.17), so the cap changes no albedo;
+above about 1e4 ppmw that formula brightens coarse grains again, which is not physical.
+"""
+const IMPURITY_EFFECTIVE_CELL_MAX = 1000.0
+
+
 # Numerical boundary tolerances.
 # These are float-safe offsets on branch comparisons (e.g. `x < threshold - D_TOLERANCE`).
 # They are load-bearing, not arbitrary fudge factors: a state sitting exactly on a threshold

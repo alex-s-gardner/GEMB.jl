@@ -125,6 +125,10 @@ ponded by [`pond_blocked_water!`](@ref), which has already zeroed `runoff`). A c
 matrix (`M[i]` at most `WATER_TOLERANCE`) passes its whole remaining load to the cell below.
 `k = 0` moves impurity only out of cells that melted out. `impurity` is overwritten.
 
+A cell's load is held at `IMPURITY_EFFECTIVE_CELL_MAX · M[i]` (an areal amount at `retained_max`), and the
+excess leaves the column: melt keeps impurity in a cell while its matrix shrinks, which on bare ice
+would otherwise concentrate it without bound.
+
 With `per_matrix_mass = false`, `impurity` is an areal amount in any unit and `impurity_effective`
 is set to the amount itself rather than to the amount per matrix mass; the scavenged fraction
 `k q / (M + w)` does not depend on the unit.
@@ -136,7 +140,8 @@ is set to the amount itself rather than to the amount per matrix mass; the scave
 """
 function _scavenge_impurities!(impurity_effective::Vector{Float64}, impurity::Vector{Float64},
     M::Vector{Float64}, water::Vector{Float64}, flux_dn::Vector{Float64},
-    runoff::Vector{Float64}, k::Float64; basal_leaves::Bool=true, per_matrix_mass::Bool=true)
+    runoff::Vector{Float64}, k::Float64; basal_leaves::Bool=true, per_matrix_mass::Bool=true,
+    retained_max::Float64=Inf)
     inflow = 0.0
     i_last = 0
     for i in eachindex(impurity_effective, impurity, M, water, runoff)
@@ -148,6 +153,8 @@ function _scavenge_impurities!(impurity_effective::Vector{Float64}, impurity::Ve
         down = q_out > 0.0 ? out * (q_down / q_out) : 0.0
         load -= out
         if M[i] > WATER_TOLERANCE
+            cap = per_matrix_mass ? IMPURITY_EFFECTIVE_CELL_MAX * M[i] : retained_max
+            load = min(load, cap)
             impurity[i] = load
             impurity_effective[i] = per_matrix_mass ? load / M[i] : load
             inflow = down
@@ -158,7 +165,8 @@ function _scavenge_impurities!(impurity_effective::Vector{Float64}, impurity::Ve
         end
     end
     if !basal_leaves && i_last > 0 && inflow > 0.0
-        impurity[i_last] += inflow
+        cap = per_matrix_mass ? IMPURITY_EFFECTIVE_CELL_MAX * M[i_last] : retained_max
+        impurity[i_last] = min(impurity[i_last] + inflow, cap)
         impurity_effective[i_last] = per_matrix_mass ? impurity[i_last] / M[i_last] : impurity[i_last]
     end
     return nothing
@@ -712,7 +720,7 @@ function calculate_melt(temperature::Vector{Float64}, dz::Vector{Float64},
             mp.impurity_scavenging_efficiency; basal_leaves)
         _scavenge_impurities!(impurity_effective_retained, impurity_retained_initial, M, water,
             flux_dn, runoff, mp.impurity_scavenging_efficiency_retained; basal_leaves,
-            per_matrix_mass = false)
+            per_matrix_mass = false, retained_max = IMPURITY_EFFECTIVE_CELL_MAX * mp.albedo_impurity_depth)
 
         # Delete all cells that melted out entirely. `dz` is rebuilt from the conserved
         # cell mass immediately below, so it is excluded from the shift here and the
