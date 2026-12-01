@@ -126,9 +126,11 @@ end
     bc2 = fill(5.0, n); bcr2 = fill(1.0, n)
     GEMB.assimilate_albedo!(copy(dz), copy(density), copy(r), copy(age), bc2, bcr2, cfs(0.8), mp)
     @test bc2 == fill(5.0, n) && bcr2[1] == 0.0 && bcr2[2:end] == fill(1.0, n - 1)
-    # Firn or ice at the surface: no update.
+    # Firn at the surface: the snow state, film included, is not touched.
     density[1] = 850.0
-    @test GEMB.assimilate_albedo!(dz, density, r, age, bc, bcr, cfs(0.55), mp)[3] == false
+    film = copy(bcr); grains = copy(r)
+    GEMB.assimilate_albedo!(dz, density, r, age, bc, bcr, cfs(0.55), mp)
+    @test bcr == film && r == grains
 end
 
 @testset "the retained film keeps its strength through thinning, merging and splitting" begin
@@ -224,9 +226,31 @@ end
     # Out of range: clamped.
     @test GEMB.assimilate_albedo!(col(mp.density_ice)..., cfs(0.05), mp)[4] == GEMB.ALBEDO_ICE_OBSERVED_RANGE[1]
     @test GEMB.assimilate_albedo!(col(mp.density_ice)..., cfs(0.9), mp)[4] == GEMB.ALBEDO_ICE_OBSERVED_RANGE[2]
-    # Firn near pore close-off, whose albedo hardly depends on the ice albedo, is not used.
+    # Dense firn near pore close-off is matched too: an observation darker than its firn albedo
+    # darkens the ice and the firn together, a brighter one raises the ice albedo, and the albedo
+    # GEMB then applies is the observation (refrozen surface layers over dark glacier ice).
     ρ_light = GEMB.DENSITY_PORE_CLOSEOFF + 10.0
-    @test GEMB.assimilate_albedo!(col(ρ_light)..., cfs(0.4), mp; albedo_ice = 0.33) == (0.0, 0.0, false, 0.33)
+    for obs in (0.2, 0.3, 0.62)
+        c = col(ρ_light)
+        _, _, ok, albedo_ice = GEMB.assimilate_albedo!(c..., cfs(obs), mp; albedo_ice = 0.33)
+        @test ok
+        a, ad = GEMB.calculate_albedo(c[1:3]..., c[5:6]..., cfs(obs), mp; albedo_ice)
+        @test GEMB.effective_albedo(a, ad, cfs(obs)) ≈ obs rtol = 1e-12
+    end
+    # At pore close-off a brighter observation does not depend on the ice albedo and is not used.
+    ρ_c = GEMB.DENSITY_PORE_CLOSEOFF
+    @test GEMB.assimilate_albedo!(col(ρ_c)..., cfs(0.7), mp; albedo_ice = 0.33) == (0.0, 0.0, false, 0.33)
+    # The firn of a column at the parameter ice albedo is as before: ALBEDO_FIRN_MAX at close-off.
+    @test GEMB.firn_albedo_closeoff(mp.albedo_ice, mp) == GEMB.ALBEDO_FIRN_MAX
+    @test GEMB.firn_albedo_closeoff(0.9, mp) == GEMB.ALBEDO_FIRN_MAX
+    @test GEMB.firn_albedo_closeoff(0.5 * mp.albedo_ice, mp) ≈ 0.5 * GEMB.ALBEDO_FIRN_MAX rtol = 1e-14
+    # The update is continuous in the observation across the two branches.
+    f = GEMB._firn_fraction(ρ_light, mp)
+    α_ref = mp.albedo_ice + (GEMB.ALBEDO_FIRN_MAX - mp.albedo_ice) * f
+    lo = GEMB._ice_albedo_update(α_ref - 1e-9, ρ_light, 0.33, mp)[2]
+    hi = GEMB._ice_albedo_update(α_ref + 1e-9, ρ_light, 0.33, mp)[2]
+    @test lo ≈ mp.albedo_ice atol = 1e-7
+    @test hi ≈ mp.albedo_ice atol = 1e-7
     # No observation: the ice albedo passed in is returned.
     @test GEMB.assimilate_albedo!(col(mp.density_ice)..., cfs(NaN), mp; albedo_ice = 0.33)[3:4] == (false, 0.33)
     # A snow surface keeps the column's ice albedo and reads it under the snow.

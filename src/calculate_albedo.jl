@@ -32,8 +32,8 @@ Where the column has a surface of firn or ice, or snow over one, the albedos are
 
 - **Exposed ice** (`density[1] ≥ mp.density_ice`): `albedo_ice` exactly, for both streams.
 - **Exposed firn** (`DENSITY_PORE_CLOSEOFF ≤ density[1] < mp.density_ice`): linear in density
-  from `albedo_ice` at `mp.density_ice` to `ALBEDO_FIRN_MAX` (0.65) at pore close-off, for
-  both streams.
+  from `albedo_ice` at `mp.density_ice` to [`firn_albedo_closeoff`](@ref) at pore close-off
+  (`ALBEDO_FIRN_MAX`, 0.65, unless an observation has darkened the ice), for both streams.
 - **Snow over firn or ice, `:GardnerSharp`**: Gardner & Sharp (2010) eq. 13 (p. 11) for a snow
   layer of depth `z` [m w.e.] over a semi-infinite layer whose albedo is `firn_ice_albedo` of
   the first cell at or above pore close-off, with `z` the matrix mass of the snow cells above
@@ -223,8 +223,9 @@ end
     firn_ice_albedo(density, mp, albedo_ice = mp.albedo_ice) -> α
 
 Albedo of an exposed firn or ice surface of the given `density` [kg m-3]: `albedo_ice` at
-or above `mp.density_ice`, and linear in density from there up to `ALBEDO_FIRN_MAX` at
-`DENSITY_PORE_CLOSEOFF`. Densities below pore close-off are snow and throw.
+or above `mp.density_ice`, and linear in density from there up to the albedo of firn at
+`DENSITY_PORE_CLOSEOFF`, [`firn_albedo_closeoff`](@ref). Densities below pore close-off are
+snow and throw.
 """
 @inline function firn_ice_albedo(density::Float64, mp::ModelParameters,
     albedo_ice::Float64=mp.albedo_ice)
@@ -232,11 +233,24 @@ or above `mp.density_ice`, and linear in density from there up to `ALBEDO_FIRN_M
         error("firn_ice_albedo: density $(density) kg m-3 is below pore close-off " *
               "($(DENSITY_PORE_CLOSEOFF) kg m-3), so the surface is snow, not firn or ice")
     density >= mp.density_ice - D_TOLERANCE && return albedo_ice
-    return albedo_ice + (ALBEDO_FIRN_MAX - albedo_ice) * _firn_fraction(density, mp)
+    return albedo_ice + (firn_albedo_closeoff(albedo_ice, mp) - albedo_ice) * _firn_fraction(density, mp)
 end
 
+"""
+    firn_albedo_closeoff(albedo_ice, mp) -> α
+
+Albedo of exposed firn at pore close-off for a column whose ice albedo is `albedo_ice`:
+`ALBEDO_FIRN_MAX` when the ice is at least as bright as `mp.albedo_ice`, and darker in
+proportion, `ALBEDO_FIRN_MAX · albedo_ice / mp.albedo_ice`, when it is darker. The impurities
+that darken the ice of a column darken its exposed firn too, so an observed albedo of exposed
+firn of any density can be matched ([`_ice_albedo_update`](@ref)); with the ice albedo at
+`mp.albedo_ice` it is `ALBEDO_FIRN_MAX`.
+"""
+@inline firn_albedo_closeoff(albedo_ice::Float64, mp::ModelParameters) =
+    ALBEDO_FIRN_MAX * min(1.0, albedo_ice / mp.albedo_ice)
+
 # Fraction of the way from `mp.density_ice` (0) to `DENSITY_PORE_CLOSEOFF` (1) of a firn or ice
-# density, the weight of `ALBEDO_FIRN_MAX` in `firn_ice_albedo`.
+# density, the weight of `firn_albedo_closeoff` in `firn_ice_albedo`.
 @inline _firn_fraction(density::Float64, mp::ModelParameters) =
     clamp((mp.density_ice - density) / (mp.density_ice - DENSITY_PORE_CLOSEOFF), 0.0, 1.0)
 
