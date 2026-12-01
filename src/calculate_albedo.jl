@@ -46,6 +46,10 @@ Where the column has a surface of firn or ice, or snow over one, the albedos are
   (2003, p. 3 ¶14), linear in the snow thickness `d` between the albedo of the firn or ice
   surface at `d = 0` and the semi-infinite snow albedo at `d ≥ ALBEDO_SNOW_DEPTH_THICK`
   (0.1 m).
+- Under either method, snow over firn or ice is never darker than that firn or ice: the albedo
+  of the surface underneath is the floor of both streams. Without it, a heavily loaded snow layer
+  on ice (for which the Gardner & Sharp loading term reaches 0.14–0.17) would be darker than the
+  local bare ice, which observations do not show.
 
 # References
 - Gardner, A. S. and Sharp, M. J. (2010). A review of snow and ice albedo and the development
@@ -127,7 +131,8 @@ function surface_impurity_effective(dz::AbstractVector, density::AbstractVector,
 end
 
 # `:GardnerSharp` and `:BrunLefebre` albedos of snow `depth_snow` [m] thick, of matrix mass
-# `mass_snow` [kg m-2], over a surface of albedo `albedo_under`; see `calculate_albedo`.
+# `mass_snow` [kg m-2], over a surface of albedo `albedo_under`, and never below it; see
+# `calculate_albedo`.
 @inline function _albedo_snow_over(albedo_under::Float64, depth_snow::Float64,
     mass_snow::Float64, grain_radius_surface::Float64, impurity_effective_surface::Float64,
     cfs::ClimateForcingStep, mp::ModelParameters)
@@ -157,7 +162,10 @@ end
         end
         albedo_diffuse = albedo
     end
-    return albedo, albedo_diffuse
+    # Snow over firn or ice is no darker than that firn or ice: impure snow that the Gardner and
+    # Sharp loading term would take below it is held at it. `albedo_under` is 0 under semi-infinite
+    # snow, which this leaves unbounded.
+    return max(albedo, albedo_under), max(albedo_diffuse, albedo_under)
 end
 
 """

@@ -131,6 +131,29 @@ end
     end
 end
 
+@testset "Snow over ice is no darker than the ice" begin
+    # A thin, heavily loaded snow layer over ice: the loading term alone would take it below the
+    # ice's own albedo; both streams are held at the ice albedo. Clean snow is unaffected.
+    n = 20
+    dz = [0.004; fill(0.05, n - 1)]
+    grain_radius = [0.5; fill(GEMB.GRAIN_RADIUS_ICE, n - 1)]
+    cfs = GEMB.ClimateForcingStep(; dt=3600.0, solar_zenith_angle=40.0, cloud_optical_thickness=0.5)
+    for method in (:GardnerSharp, :BrunLefebre)
+        mp = GEMB.ModelParameters(albedo_method=method, albedo_ice=0.30)
+        density = [300.0; fill(mp.density_ice, n - 1)]
+        dirty = [500.0; fill(0.0, n - 1)]
+        α, α_d = GEMB.calculate_albedo(dz, density, grain_radius, dirty, zeros(n), cfs, mp)
+        @test α >= 0.30 && α_d >= 0.30
+        clean = zeros(n)
+        αc, _ = GEMB.calculate_albedo(dz, density, grain_radius, clean, zeros(n), cfs, mp)
+        @test αc > 0.30
+    end
+    mp = GEMB.ModelParameters(albedo_ice=0.30)
+    density = [300.0; fill(mp.density_ice, n - 1)]
+    α, α_d = GEMB.calculate_albedo(dz, density, grain_radius, [500.0; zeros(n - 1)], zeros(n), cfs, mp)
+    @test α === 0.30 && α_d === 0.30
+end
+
 @testset "Exposed firn is linear between albedo_ice and 0.65" begin
     mp = GEMB.ModelParameters(albedo_ice=0.35)
     ρ_i, ρ_c = mp.density_ice, GEMB.DENSITY_PORE_CLOSEOFF
