@@ -28,9 +28,6 @@ const ALBEDO_UPDATE_TOLERANCE = 1e-6
 # Range an observation of exposed ice may set the column's ice albedo to: dark, impurity-rich ice
 # to the albedo of firn at pore close-off.
 const ALBEDO_ICE_OBSERVED_RANGE = (0.1, ALBEDO_FIRN_MAX)
-# Largest fraction of the way from ice to pore close-off density at which an observation of
-# exposed firn sets the ice albedo (see `_ice_albedo_update`).
-const ALBEDO_ICE_UPDATE_FIRN_MAX = 0.5
 # Points of the grain-size scan in `albedo_update`, and the albedo residual the loading solve stops at.
 const ALBEDO_UPDATE_SCAN_POINTS = 40
 const ALBEDO_LOADING_TOLERANCE = 1e-13
@@ -261,16 +258,27 @@ end
 
 The ice albedo whose [`firn_ice_albedo`](@ref) at the exposed surface density `density_surface`
 [kg m-3] equals `albedo_observed`, clamped to `ALBEDO_ICE_OBSERVED_RANGE`. Exposed firn and ice
-reflect that albedo in both streams, so it is also the albedo GEMB applies. Firn whose
-`_firn_fraction` exceeds `ALBEDO_ICE_UPDATE_FIRN_MAX`, whose albedo hardly depends on the ice
-albedo, is not updated.
+reflect that albedo in both streams, so it is also the albedo GEMB applies. Over firn, an
+observation brighter than the firn of a column at `mp.albedo_ice` raises the ice albedo with the
+firn end fixed at `ALBEDO_FIRN_MAX`; a darker one lowers both together
+([`firn_albedo_closeoff`](@ref)), so firn of any density can be matched. Firn at pore close-off,
+whose albedo does not depend on the ice albedo when the observation is brighter, keeps
+`albedo_ice` and returns `applied = false`.
 """
 function _ice_albedo_update(albedo_observed::Float64, density_surface::Float64,
     albedo_ice::Float64, mp::ModelParameters)
     f = _firn_fraction(density_surface, mp)
-    f > ALBEDO_ICE_UPDATE_FIRN_MAX && return (false, albedo_ice)
-    # Inverse of `firn_ice_albedo`: α = (1 − f)·albedo_ice + f·ALBEDO_FIRN_MAX.
-    albedo_ice_new = (albedo_observed - f * ALBEDO_FIRN_MAX) / (1.0 - f)
+    # The albedo of this surface for the column's parameter ice albedo divides the two branches of
+    # `firn_ice_albedo`: brighter, the firn end is ALBEDO_FIRN_MAX and only the ice albedo moves;
+    # darker, both scale with the ice albedo, α = albedo_ice·(1 + (k − 1)·f), k = ALBEDO_FIRN_MAX / mp.albedo_ice.
+    α_reference = mp.albedo_ice + (ALBEDO_FIRN_MAX - mp.albedo_ice) * f
+    if albedo_observed >= α_reference
+        f >= 1.0 - eps() && return (false, albedo_ice)
+        albedo_ice_new = (albedo_observed - f * ALBEDO_FIRN_MAX) / (1.0 - f)
+    else
+        k = ALBEDO_FIRN_MAX / mp.albedo_ice
+        albedo_ice_new = albedo_observed / (1.0 + (k - 1.0) * f)
+    end
     return (true, clamp(albedo_ice_new, ALBEDO_ICE_OBSERVED_RANGE...))
 end
 
