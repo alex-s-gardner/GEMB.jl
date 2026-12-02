@@ -8,14 +8,14 @@
 # Three sites:
 #
 # - `test_1` from GEMB_ClimateForcing.jl (3-hourly, 1994-2025, 75-cycle spin-up on its
-#   climatology): a cold, dry accumulation site, T̄ = 249.4 K, where melt (≈ 9.6 kg m-2 yr-1)
+#   climatology): a cold, dry accumulation site, T̄ = 249.4 K, where melt (≈ 9.5 kg m-2 yr-1)
 #   is the small residual of the surface energy balance and all of it refreezes. Its runoff is
 #   exactly zero and its rain is 0.05% of precipitation, so it sees the surface energy balance
 #   and the radiation inputs but not the liquid-water paths. A change to `test_1` in
 #   GEMB_ClimateForcing.jl moves these values without anything in GEMB.jl changing.
 # - The maritime site of `synthetic_maritime_forcing.jl` (hourly, 4 years, no spin-up):
-#   seasonal snow over ice with 1300 kg m-2 yr-1 of rain, 1712 of melt, 613 of refreeze and
-#   2434 of runoff, under a varying solar zenith angle and cloud optical thickness. It sees the
+#   seasonal snow over ice with 1300 kg m-2 yr-1 of rain, 1719 of melt, 611 of refreeze and
+#   2443 of runoff, under a varying solar zenith angle and cloud optical thickness. It sees the
 #   rain, pore-water, refreeze, runoff and vapor-phase paths and the albedo's zenith and cloud
 #   terms. The forcing is closed-form and lives in this repository.
 # - The thin-snow site of `synthetic_thin_snow_forcing.jl` (hourly, 90 spring days at 72° N, no
@@ -78,8 +78,8 @@ mass_tol(reference) = max(MASS_RTOL * abs(reference), MASS_ATOL_FLOOR)
     @test sum(parent(output[:runoff])) == 0.0
 
     @test mean_albedo ≈ 0.855082 atol = ALBEDO_ATOL
-    @test total_melt ≈ 275.617173 atol = mass_tol(275.617173)
-    @test total_refreeze ≈ 275.755414 atol = mass_tol(275.755414)
+    @test total_melt ≈ 272.599488 atol = mass_tol(272.599488)
+    @test total_refreeze ≈ 272.910375 atol = mass_tol(272.910375)
 end
 
 @testset "Synthetic regression: maritime site (rain, refreeze, runoff)" begin
@@ -94,12 +94,12 @@ end
     @test total(:runoff) > 0.5 * total(:precipitation)
     @test total(:refreeze) > 0.15 * total(:precipitation)
 
-    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.854818 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 6849.760136 atol = mass_tol(6849.760136)
+    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.854292 atol = ALBEDO_ATOL
+    @test total(:melt) ≈ 6876.381220 atol = mass_tol(6876.381220)
     @test total(:rain) ≈ 5195.191007 atol = mass_tol(5195.191007)
-    @test total(:refreeze) ≈ 2451.141966 atol = mass_tol(2451.141966)
-    @test total(:runoff) ≈ 9737.166713 atol = mass_tol(9737.166713)
-    @test total(:evaporation_condensation) ≈ 273.384321 atol = mass_tol(273.384321)
+    @test total(:refreeze) ≈ 2443.125389 atol = mass_tol(2443.125389)
+    @test total(:runoff) ≈ 9771.506545 atol = mass_tol(9771.506545)
+    @test total(:evaporation_condensation) ≈ 273.198655 atol = mass_tol(273.198655)
 end
 
 @testset "Synthetic regression: thin snow over dark ice at low sun" begin
@@ -115,9 +115,9 @@ end
     @test total(:melt) > total(:precipitation)
 
     @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.581278 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 2748.821093 atol = mass_tol(2748.821093)
+    @test total(:melt) ≈ 2749.257268 atol = mass_tol(2749.257268)
     @test total(:refreeze) ≈ 19.657800 atol = mass_tol(19.657800)
-    @test total(:runoff) ≈ 2941.203768 atol = mass_tol(2941.203768)
+    @test total(:runoff) ≈ 2941.668910 atol = mass_tol(2941.668910)
 end
 
 @testset "Synthetic regression: tolerance policy" begin

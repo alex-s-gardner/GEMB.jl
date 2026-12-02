@@ -83,6 +83,9 @@ function calculate_albedo(dz::Vector{Float64},
             (0.05 * (cfs.cloud_fraction - 0.5))
         albedo_diffuse = albedo
 
+    elseif mp.albedo_method == :GardnerSharp && surface_layer_over_snow(density)
+        albedo, albedo_diffuse = _albedo_snow_over_snow(dz, density, grain_radius, impurity_effective,
+            impurity_effective_retained, cfs, mp, albedo_ice)
     elseif (mp.albedo_method == :GardnerSharp) || (mp.albedo_method == :BrunLefebre)
         albedo_under, depth_snow, mass_snow = _snow_over_firn_ice(dz, density, mp, albedo_ice)
         albedo, albedo_diffuse = _albedo_snow_over(albedo_under, depth_snow, mass_snow,
@@ -93,6 +96,85 @@ function calculate_albedo(dz::Vector{Float64},
     _check_albedo(albedo)
     return albedo, albedo_diffuse
 end
+
+"""
+    _albedo_snow_over_snow(dz, density, grain_radius, impurity_effective, impurity_effective_retained, cfs, mp,
+                           albedo_ice = mp.albedo_ice) -> (albedo, albedo_diffuse)
+
+`:GardnerSharp` albedos of a column whose top two cells are snow: the top cell blended over the snow
+beneath it by the thin-snow weight `A` of Gardner and Sharp (2010) eq. 13,
+
+    α = α_below + A·(α_top − α_below)
+
+in each stream. `α_top` is the semi-infinite albedo of the top cell's snow (its grain size and its
+own loading, [`top_impurity_effective`](@ref)), and `α_below`
+the albedo of the column under it, from the second cell's grains, its loading and its film, over the
+firn or ice beneath (the single-layer form of [`calculate_albedo`](@ref)). `A` is that of the top cell,
+from its own matrix mass in m w.e., and reaches 1 within a few centimetres of snow, so a thick top cell
+gives its own albedo. A dusting of new snow on older, coarser or dirtier snow lets the older snow show
+through, as one on firn or ice does.
+
+Both albedos carry their own zenith and cloud terms, so a column of identical snow cells has the
+albedo of that snow, however it is divided.
+"""
+@inline function _albedo_snow_over_snow(dz::Vector{Float64}, density::Vector{Float64},
+    grain_radius::Vector{Float64}, impurity_effective::AbstractVector,
+    impurity_effective_retained::AbstractVector, cfs::ClimateForcingStep, mp::ModelParameters,
+    albedo_ice::Float64=mp.albedo_ice)
+    below, below_d = _albedo_below_top(dz, density, grain_radius, impurity_effective,
+        impurity_effective_retained, cfs, mp, albedo_ice)
+    return _albedo_top_over(below, below_d, dz[1] * density[1], grain_radius[1],
+        top_impurity_effective(dz, impurity_effective, impurity_effective_retained, mp), cfs, mp)
+end
+
+"""
+    top_impurity_effective(dz, impurity_effective, impurity_effective_retained, mp) -> Float64
+
+Effective impurity loading [ppmw] of the top snow cell alone, as the two-layer albedo reads it
+([`_albedo_snow_over_snow`](@ref)): its mobile loading, and its retained film as the loading that film
+adds over `mp.albedo_impurity_depth` (as [`surface_impurity_effective`](@ref) reads it). The snow beneath
+enters that albedo as a layer of its own, so it is not averaged in here.
+"""
+@inline top_impurity_effective(dz::AbstractVector, impurity_effective::AbstractVector,
+    impurity_effective_retained::AbstractVector, mp::ModelParameters) =
+    impurity_effective[1] + impurity_effective_retained[1] / mp.albedo_impurity_depth
+
+# Albedos of the column below its top cell, as the single-layer form of `calculate_albedo` reads a
+# surface: the second cell's grains and loading over the firn or ice beneath.
+@inline function _albedo_below_top(dz::Vector{Float64}, density::Vector{Float64},
+    grain_radius::Vector{Float64}, impurity_effective::AbstractVector,
+    impurity_effective_retained::AbstractVector, cfs::ClimateForcingStep, mp::ModelParameters,
+    albedo_ice::Float64=mp.albedo_ice)
+    lower = 2:lastindex(dz)
+    a_ice, depth_snow, mass_snow = _snow_over_firn_ice(view(dz, lower), view(density, lower), mp, albedo_ice)
+    c_below = surface_impurity_effective(view(dz, lower), view(density, lower),
+        view(impurity_effective, lower), view(impurity_effective_retained, lower), mp)
+    return _albedo_snow_over(a_ice, depth_snow, mass_snow, grain_radius[2], c_below, cfs, mp)
+end
+
+# A top snow cell of matrix mass `mass_top` [kg m-2], effective grain radius `grain_radius_top` [mm]
+# and loading `impurity_effective_top` [ppmw], blended over a surface of albedos `below`, `below_d` by
+# the thin-snow weight of Gardner and Sharp (2010) eq. 13.
+@inline function _albedo_top_over(below::Float64, below_d::Float64, mass_top::Float64,
+    grain_radius_top::Float64, impurity_effective_top::Float64, cfs::ClimateForcingStep,
+    mp::ModelParameters)
+    top, top_d = _albedo_snow_over(0.0, Inf, Inf, grain_radius_top, impurity_effective_top, cfs, mp)
+    S1 = 3.0 / (0.091 * grain_radius_top)
+    A = _gardner_thin_snow_weight(1.48 - S1^(-0.07), impurity_effective_top, mass_top / DENSITY_WATER)
+    return below + A * (top - below), below_d + A * (top_d - below_d)
+end
+
+"""
+    surface_layer_over_snow(density) -> Bool
+
+Whether the top two cells of a column are both snow (below `DENSITY_PORE_CLOSEOFF`), so that the
+`:GardnerSharp` albedo blends the top cell over the snow beneath it ([`_albedo_snow_over_snow`](@ref)).
+The layering of [`calculate_accumulation`](@ref) and [`manage_layer_thickness`](@ref) decides which
+snow forms its own cell; the albedo takes the cells as they are.
+"""
+@inline surface_layer_over_snow(density::AbstractVector) =
+    length(density) >= 2 && density[1] < DENSITY_PORE_CLOSEOFF - D_TOLERANCE &&
+    density[2] < DENSITY_PORE_CLOSEOFF - D_TOLERANCE
 
 # Without layer loadings: the step's `cfs.black_carbon_snow` in every layer, none retained.
 calculate_albedo(dz::Vector{Float64}, density::Vector{Float64}, grain_radius::Vector{Float64},
@@ -259,7 +341,7 @@ The snow above the first cell at or above `DENSITY_PORE_CLOSEOFF`: its thickness
 [`firn_ice_albedo`](@ref) of that firn or ice cell for ice of albedo `albedo_ice`. Both amounts are 0 for exposed firn or ice.
 For a column with no firn or ice both are `Inf` and `albedo_under` is 0 (unused).
 """
-@inline function _snow_over_firn_ice(dz::Vector{Float64}, density::Vector{Float64},
+@inline function _snow_over_firn_ice(dz::AbstractVector{Float64}, density::AbstractVector{Float64},
     mp::ModelParameters, albedo_ice::Float64=mp.albedo_ice)
 
     depth_snow = 0.0

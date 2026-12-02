@@ -313,17 +313,17 @@ end
 end
 
 @testset "Gardner-Sharp eq. 13 over firn and over ice in calculate_albedo" begin
-    # Two snow cells of different density over a firn or ice cell: z is the summed snow mass
-    # in m w.e., and the lower layer's albedo is the exposed albedo of that cell.
+    # One snow cell over a firn or ice cell: z is its mass in m w.e., and the lower layer's albedo
+    # is the exposed albedo of that cell.
     n = 30
     r = 0.4
     for α_ice in (0.20, 0.30), ρ_under in (870.0, 917.0),
         (sza, τ) in ((0.0, 0.0), (55.0, 0.5), (40.0, 8.0), (85.0, 0.0))
         mp = GEMB.ModelParameters(albedo_ice=α_ice)
-        dz = [0.012; 0.008; fill(0.05, n - 2)]
-        density = [320.0; 410.0; fill(ρ_under, n - 2)]
-        grain_radius = [r; 0.7; fill(GEMB.GRAIN_RADIUS_ICE, n - 2)]
-        z = (0.012 * 320.0 + 0.008 * 410.0) / 1000
+        dz = [0.02; fill(0.05, n - 1)]
+        density = [356.0; fill(ρ_under, n - 1)]
+        grain_radius = [r; fill(GEMB.GRAIN_RADIUS_ICE, n - 1)]
+        z = 0.02 * 356.0 / 1000
         # Firn ramp from albedo_ice at 917 to 0.65 at 830 kg m-3, written out.
         α_under = ρ_under >= 917.0 ? α_ice :
                   α_ice + (0.65 - α_ice) * (917.0 - ρ_under) / (917.0 - 830.0)
@@ -441,4 +441,47 @@ end
         @test α === α_d
         @test α_d == GEMB._albedo_gardner(0.5, 0.0, 50.0, 3.0)
     end
+end
+
+@testset "Gardner-Sharp eq. 13 over older snow" begin
+    # When the top two cells are snow the top cell is blended over the column below it:
+    # α = α_below + A·(α_top − α_below), with A eq. 13's weight from the top cell's own mass.
+    mp = GEMB.ModelParameters()
+    n = 21
+    col(dz1, r1) = ([dz1; fill(0.1, n - 1)], [150.0; fill(400.0, n - 1)], [r1; fill(1.0, n - 1)],
+                    [0.0; fill(1.0, n - 1)], zeros(n))
+    for (sza, τ) in ((50.0, 0.0), (30.0, 2.0), (95.0, 1.0))
+        cfs = GEMB.ClimateForcingStep(; dt = 3600.0, solar_zenith_angle = sza, cloud_optical_thickness = τ)
+        below = GEMB.calculate_albedo(fill(0.1, n - 1), fill(400.0, n - 1), fill(1.0, n - 1),
+            fill(1.0, n - 1), zeros(n - 1), cfs, mp)
+        for r1 in (0.05, 0.2, 0.5), dz1 in (0.002, 0.01, 0.05, 0.5)
+            α, α_d = GEMB.calculate_albedo(col(dz1, r1)..., cfs, mp)
+            top = GEMB._albedo_snow_over(0.0, Inf, Inf, r1, 0.0, cfs, mp)
+            S1 = 3.0 / (0.091 * r1)
+            A = GEMB._gardner_thin_snow_weight(1.48 - S1^(-0.07), 0.0, dz1 * 150.0 / 1000)
+            @test α ≈ below[1] + A * (top[1] - below[1]) rtol = 1e-12
+            @test α_d ≈ below[2] + A * (top[2] - below[2]) rtol = 1e-12
+            # Between the old snow and the fresh snow, and the fresh snow's own albedo when deep.
+            @test min(below[1], top[1]) - 1e-12 <= α <= max(below[1], top[1]) + 1e-12
+            dz1 == 0.5 && @test α ≈ top[1] rtol = 1e-12
+        end
+    end
+    cfs = GEMB.ClimateForcingStep(; dt = 3600.0, solar_zenith_angle = 50.0, cloud_optical_thickness = 0.0)
+    # A column of identical snow cells has the albedo of that snow, however it is divided.
+    for dzc in (0.005, 0.02, 0.2)
+        @test GEMB.calculate_albedo(fill(dzc, n), fill(300.0, n), fill(0.3, n), fill(0.1, n), zeros(n), cfs, mp)[1] ≈
+              GEMB._albedo_snow_over(0.0, Inf, Inf, 0.3, 0.1, cfs, mp)[1] rtol = 1e-12
+    end
+    # A film on the buried old surface shows through a thin layer (A < 1 for these grains) and
+    # darkens it.
+    dz, ρ, r, bc, bcr = col(0.002, 0.3)
+    clean = GEMB.calculate_albedo(dz, ρ, r, bc, bcr, cfs, mp)[1]
+    bcr[2] = 5.0 * mp.albedo_impurity_depth
+    @test GEMB.calculate_albedo(dz, ρ, r, bc, bcr, cfs, mp)[1] < clean
+    # Brun–Lefebre and a top cell over firn keep the single-layer form.
+    mpb = GEMB.ModelParameters(albedo_method = :BrunLefebre)
+    @test GEMB.calculate_albedo(col(0.002, 0.05)..., cfs, mpb)[1] ≈ GEMB._albedo_brun_lefebre(0.05) rtol = 1e-12
+    @test !GEMB.surface_layer_over_snow([300.0, 900.0])
+    @test GEMB.surface_layer_over_snow([300.0, 400.0])
+    @test !GEMB.surface_layer_over_snow([300.0])
 end
