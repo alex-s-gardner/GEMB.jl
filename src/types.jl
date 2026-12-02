@@ -681,6 +681,10 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # hydrophobic black carbon).
     impurity_scavenging_efficiency::Float64 = 0.2
     impurity_scavenging_efficiency_retained::Float64 = 0.02
+    # Dry deposition onto a snow surface [ppmw d-1]: the loading added per day to the surface
+    # `albedo_impurity_depth` of snow, as retained film (see `deposit_impurity!`). It accrues while the
+    # surface stays exposed, is buried by new snow and re-exposed by melt. 0 deposits nothing.
+    impurity_dry_deposition_rate::Float64 = 0.0
 
     # --- Output Controls ---
     output_frequency::Symbol = :all

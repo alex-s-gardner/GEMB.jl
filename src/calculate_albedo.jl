@@ -424,3 +424,35 @@ end
 @inline function _gardner_sum(as::Float64, dac::Float64, u::Float64, t::Float64)
     return as + dac + _gardner_zenith_term(as, as + dac, u) + _gardner_cloud_term(as, as + dac, t)
 end
+
+"""
+    deposit_impurity!(impurity_effective_retained, density, dt, mp) -> impurity_effective_retained
+
+Add a timestep's dry deposition, `mp.impurity_dry_deposition_rate` [ppmw d-1] over `dt` [s], to the
+retained film of the surface layer ([`surface_impurity_effective`](@ref)), so that the loading the
+albedo reads rises by `rate · dt / 86400` ppmw per step. Only on snow (surface density below pore
+close-off), where the film is read, and only up to the retained-film limit
+`IMPURITY_EFFECTIVE_CELL_MAX · mp.albedo_impurity_depth` that melt enrichment also respects. A
+deposit then evolves as retained film: meltwater scavenges it at
+`mp.impurity_scavenging_efficiency_retained`, new snow buries it and melt re-exposes it.
+
+Deposition proportional to exposure time, independent of snowfall, is the dry part of the impurity
+budget of Crocus's explicit impurity scheme (Tuzet et al. 2017), which builds the darkening of a
+melting spring snowpack that snowfall-borne loading alone does not.
+
+# References
+- Tuzet, F., Dumont, M., Lafaysse, M., Picard, G., Arnaud, L., Voisin, D., Lejeune, Y.,
+  Charrois, L., Nabat, P., and Morin, S. (2017). A multilayer physically based snowpack model
+  simulating direct and indirect radiative impacts of light-absorbing impurities in snow.
+  *The Cryosphere* 11, 2633-2653.
+"""
+function deposit_impurity!(impurity_effective_retained::AbstractVector, density::AbstractVector,
+    dt::Real, mp::ModelParameters)
+    rate = mp.impurity_dry_deposition_rate
+    (rate > 0 && !isempty(density) && density[1] < DENSITY_PORE_CLOSEOFF - D_TOLERANCE) ||
+        return impurity_effective_retained
+    cap = IMPURITY_EFFECTIVE_CELL_MAX * mp.albedo_impurity_depth
+    impurity_effective_retained[1] = min(impurity_effective_retained[1] +
+        rate * dt / 86400.0 * mp.albedo_impurity_depth, cap)
+    return impurity_effective_retained
+end

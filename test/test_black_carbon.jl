@@ -260,3 +260,30 @@ end
     @test_throws "impurity_scavenging_efficiency_retained must be ≥ 0" GEMB.initialize_parameters(;
         impurity_scavenging_efficiency_retained = -0.1)
 end
+
+@testset "Dry impurity deposition" begin
+    mp = GEMB.initialize_parameters(; impurity_dry_deposition_rate = 0.5)
+    h = mp.albedo_impurity_depth
+    dz = [0.01, 0.05, 0.5]; density = [300.0, 400.0, 600.0]; c = zeros(3)
+    retained = zeros(3)
+    # One day of deposition raises the loading the albedo reads by the daily rate.
+    for _ in 1:24
+        GEMB.deposit_impurity!(retained, density, 3600.0, mp)
+    end
+    @test GEMB.surface_impurity_effective(dz, density, c, retained, mp) ≈ 0.5 rtol = 1e-12
+    @test retained[2:3] == zeros(2)
+    # Nothing deposits on firn or ice, where the film is not read.
+    ice = [0.0]
+    GEMB.deposit_impurity!(ice, [900.0], 86400.0, mp)
+    @test ice == [0.0]
+    # Off by default.
+    r0 = zeros(1)
+    GEMB.deposit_impurity!(r0, [300.0], 86400.0, GEMB.initialize_parameters())
+    @test r0 == [0.0]
+    # The film is bounded by the retained-film limit melt enrichment respects.
+    big = [0.0]
+    GEMB.deposit_impurity!(big, [300.0], 1e9, mp)
+    @test big[1] == GEMB.IMPURITY_EFFECTIVE_CELL_MAX * h
+    @test_throws "impurity_dry_deposition_rate must be ≥ 0" GEMB.initialize_parameters(;
+        impurity_dry_deposition_rate = -0.1)
+end
