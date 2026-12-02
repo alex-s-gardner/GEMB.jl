@@ -179,8 +179,10 @@ end
 end
 
 @testset "albedo reads the mobile loading plus the surface film" begin
+    # One snow cell over ice, so the film and the mobile loading lie in the same snow layer.
     n = 10
-    dz = fill(0.05, n); density = fill(300.0, n); grain_radius = fill(0.5, n)
+    dz = [0.05; fill(0.05, n - 1)]; density = [300.0; fill(917.0, n - 1)]
+    grain_radius = [0.5; fill(GEMB.GRAIN_RADIUS_ICE, n - 1)]
     cfs = GEMB.ClimateForcingStep(; dt = 3600.0, cloud_optical_thickness = 1.0,
         solar_zenith_angle = 60.0)
     mp = GEMB.ModelParameters()
@@ -278,4 +280,23 @@ end
     @test all(≈(0.30; rtol=1e-12), a[3:11]) && all(≈(0.30; rtol=1e-12), ai[3:11])
     @test all(≈(0.40; rtol=1e-12), a[12:end])
     @test parent(out[:albedo_update_count]) == ifelse.(isnan.(obs), 0.0, 1.0)
+end
+
+@testset "assimilation inverts the albedo over older snow" begin
+    # With a thin fresh layer over old snow, the updated top cell makes the albedo GEMB then applies,
+    # blended over the old snow, equal to the observation.
+    mp = GEMB.ModelParameters()
+    n = 21
+    ρ = [150.0; fill(400.0, n - 1)]
+    for obs in (0.70, 0.78), white_sky in (false, true)
+        dz = [0.004; fill(0.1, n - 1)]; r = [0.1; fill(1.0, n - 1)]
+        bc = [0.0; fill(1.0, n - 1)]; bcr = zeros(n)
+        kw = white_sky ? (; albedo_observed_white_sky = obs) : (; albedo_observed = obs)
+        cfs = GEMB.ClimateForcingStep(; dt = 3600.0, solar_zenith_angle = 50.0, cloud_optical_thickness = 0.5,
+            shortwave_downward = 400.0, shortwave_downward_diffuse = 100.0, kw...)
+        @test GEMB.assimilate_albedo!(dz, ρ, r, fill(10.0, n), bc, bcr, cfs, mp)[3]
+        got = white_sky ? last(GEMB.calculate_albedo(dz, ρ, r, bc, bcr, GEMB.WHITE_SKY_STEP, mp)) :
+              GEMB.effective_albedo(GEMB.calculate_albedo(dz, ρ, r, bc, bcr, cfs, mp)..., cfs)
+        @test got ≈ obs atol = 1e-6
+    end
 end

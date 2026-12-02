@@ -182,14 +182,20 @@ end
 Update the near-surface snow from the step's observed albedo, `cfs.albedo_observed` or
 `cfs.albedo_observed_white_sky`, when one is finite, the albedo method is
 `:GardnerSharp` and the surface is snow (its top layer below pore close-off density). The update
-is [`albedo_update`](@ref) from the surface grain radius and the total [`surface_impurity_effective`](@ref).
-It sets the surface layer's retained film so that the loading the albedo reads is the new one: the
-film supplies `max(0, c_new − c_mobile)`, `c_mobile` being the mobile loading over the top
-`mp.albedo_impurity_depth`, held as retained mass in the surface layer
-([`surface_impurity_effective`](@ref)); the retained loading of the layers below is left as it is. It
-scales `grain_radius` of every snow layer within the top `mp.albedo_impurity_depth` by
-`r_new / r_surface`, leaving the profile's shape. Where the mobile loading alone exceeds `c_new` the
-film is 0 and the surface stays darker than the update.
+is [`albedo_update`](@ref) from the surface grain radius and the loading the albedo reads, and it
+matches the albedo [`calculate_albedo`](@ref) applies.
+
+- When the top two cells are snow ([`surface_layer_over_snow`](@ref)), that albedo is the top cell
+  blended over the column below it, which the update leaves as it is. The loading is the top cell's
+  own ([`top_impurity_effective`](@ref)), and only the top cell's grains are scaled.
+- Otherwise the loading is [`surface_impurity_effective`](@ref) over the top `mp.albedo_impurity_depth`
+  of snow, and `grain_radius` of every snow layer within that depth is scaled by `r_new / r_surface`,
+  leaving the profile's shape.
+
+Either way the surface layer's retained film is set so that the loading the albedo reads is the new
+one: the film supplies `max(0, c_new − c_mobile)`, `c_mobile` being the mobile part of that loading;
+the retained loading of the layers below is left as it is. Where the mobile loading alone exceeds
+`c_new` the film is 0 and the surface stays darker than the update.
 
 No update is made while the surface layer is younger than `mp.albedo_update_snow_age_min` [d], 0 by
 default, so every observation of a snow surface is used.
@@ -229,20 +235,32 @@ function assimilate_albedo!(dz::Vector{Float64}, density::Vector{Float64},
         return (0.0, 0.0, applied, albedo_ice)
     end
     age[1] < mp.albedo_update_snow_age_min && return (0.0, 0.0, false, albedo_ice)
-    albedo_under, depth_snow, mass_snow = _snow_over_firn_ice(dz, density, mp, albedo_ice)
     r0 = grain_radius[1]
-    c0 = surface_impurity_effective(dz, density, impurity_effective, impurity_effective_retained, mp)
-    # The albedo the observation measures, from a surface state: for a white-sky observation the
-    # albedo under isotropic diffuse light and no cloud, otherwise the albedo GEMB applies to this
-    # step's shortwave, 1 − SW_net / SW↓.
-    α(rr, cc) = white_sky ?
-        last(_albedo_snow_over(albedo_under, depth_snow, mass_snow, rr, cc, WHITE_SKY_STEP, mp)) :
-        effective_albedo(_albedo_snow_over(albedo_under, depth_snow, mass_snow, rr, cc, cfs, mp)..., cfs)
+    over_snow = surface_layer_over_snow(density)
+    # The loading the albedo reads: of the top cell alone when it is blended over snow beneath.
+    c0 = over_snow ? top_impurity_effective(dz, impurity_effective, impurity_effective_retained, mp) :
+         surface_impurity_effective(dz, density, impurity_effective, impurity_effective_retained, mp)
+    # The albedo the observation measures, from a state of the surface snow: for a white-sky
+    # observation the albedo under isotropic diffuse light and no cloud, otherwise the albedo GEMB
+    # applies to this step's shortwave, 1 − SW_net / SW↓. It is the albedo `calculate_albedo`
+    # applies: over snow, the top cell blended over the column below it, which the update leaves as
+    # it is; otherwise the snow down to the firn or ice over that surface.
+    sky = white_sky ? WHITE_SKY_STEP : cfs
+    below, below_d = over_snow ?
+        _albedo_below_top(dz, density, grain_radius, impurity_effective, impurity_effective_retained,
+            sky, mp, albedo_ice) : (0.0, 0.0)
+    albedo_under, depth_snow, mass_snow = _snow_over_firn_ice(dz, density, mp, albedo_ice)
+    mass_top = dz[1] * density[1]
+    pair(rr, cc) = over_snow ? _albedo_top_over(below, below_d, mass_top, rr, cc, sky, mp) :
+        _albedo_snow_over(albedo_under, depth_snow, mass_snow, rr, cc, sky, mp)
+    α(rr, cc) = white_sky ? last(pair(rr, cc)) : effective_albedo(pair(rr, cc)..., cfs)
     r, c, _ = albedo_update(observed, r0, c0, α, mp)
     scale = r / r0
     film = impurity_effective_retained[1] / mp.albedo_impurity_depth
     impurity_effective_retained[1] = max(0.0, c - (c0 - film)) * mp.albedo_impurity_depth
-    remaining = mp.albedo_impurity_depth
+    # Over snow beneath, only the top cell, whose albedo the match varied; otherwise every snow
+    # layer within the top `mp.albedo_impurity_depth`.
+    remaining = over_snow ? dz[1] : mp.albedo_impurity_depth
     for i in eachindex(dz, density, grain_radius)
         density[i] >= DENSITY_PORE_CLOSEOFF - D_TOLERANCE && break
         grain_radius[i] = clamp(grain_radius[i] * scale, ALBEDO_UPDATE_RADIUS_RANGE...)
