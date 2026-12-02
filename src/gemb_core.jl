@@ -184,6 +184,10 @@ function gemb_core(state, cfs::ClimateForcingStep, mp::ModelParameters, verbose:
         calculate_grain_size(temperature, dz, density, water, grain_radius,
             grain_dendricity, grain_sphericity, cfs, mp)
 
+    # 1a. Dry deposition of impurity onto a snow surface. Before the albedo update, so an observation
+    #     sets the loading of the step it is made in.
+    deposit_impurity!(impurity_effective_retained, density, cfs.dt, mp)
+
     # 1b. Update the near-surface snow from an observed albedo, where the step has one.
     dlog_ssa, dlog_impurity, albedo_updated, albedo_ice =
         assimilate_albedo!(dz, density, grain_radius, age, impurity_effective,
