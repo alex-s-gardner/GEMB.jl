@@ -81,6 +81,25 @@ function _is_satisfied(t::_SpinupTracker)
 end
 
 """
+    spinup_drift_fac_per_year(cf, mp) -> Float64
+
+The default firn-air-content drift tolerance of [`gemb_spinup`](@ref) [m of air per year]: the mean
+snowfall of `cf` (`cf.accumulation_mean`, kg m-2 yr-1) in metres of ice per year, times
+`$SPINUP_DRIFT_FAC_BURIAL_FRACTION`, held between `$SPINUP_DRIFT_FAC_PER_YEAR_MIN` and
+`$SPINUP_DRIFT_FAC_PER_YEAR`. It is `$SPINUP_DRIFT_FAC_PER_YEAR` wherever the snowfall exceeds
+$(round(Int, SPINUP_DRIFT_FAC_PER_YEAR / SPINUP_DRIFT_FAC_BURIAL_FRACTION * 917)) kg m-2 yr-1 at the
+default ice density, and reaches `$SPINUP_DRIFT_FAC_PER_YEAR_MIN` at about
+$(round(Int, SPINUP_DRIFT_FAC_PER_YEAR_MIN / SPINUP_DRIFT_FAC_BURIAL_FRACTION * 917)) kg m-2 yr-1. A
+forcing without a finite positive mean snowfall takes the upper bound.
+"""
+function spinup_drift_fac_per_year(cf, mp::ModelParameters)
+    a = cf.accumulation_mean
+    (isfinite(a) && a > 0) || return SPINUP_DRIFT_FAC_PER_YEAR
+    return clamp(SPINUP_DRIFT_FAC_BURIAL_FRACTION * a / mp.density_ice,
+                 SPINUP_DRIFT_FAC_PER_YEAR_MIN, SPINUP_DRIFT_FAC_PER_YEAR)
+end
+
+"""
     gemb_spinup(profile, cf, mp; simulation_years_maximum=$SPINUP_SIMULATION_YEARS_MAXIMUM,
                 convergence_delta_density=nothing, convergence_drift_density=nothing,
                 convergence_delta_fac=nothing, convergence_drift_fac=nothing,
@@ -150,11 +169,11 @@ smaller than a density one — millimetres of air, not thousandths of a kg/m³ (
 scaling above).
 
 When no criterion is given, the spinup exits once the drift of firn air content falls below
-$SPINUP_DRIFT_FAC_PER_YEAR m of air per year over the trailing `drift_window` cycles, and stops at
-the `simulation_years_maximum` ceiling ($SPINUP_SIMULATION_YEARS_MAXIMUM simulated years) if it
-has not. This default suits glacier and percolation-zone firn; deep, cold ice-sheet columns relax
-by millimetres per year and need a tighter tolerance and a longer ceiling. Any criterion given
-replaces it. Pass `convergence_drift_fac_per_year = nothing` and no other criterion to run to the
+[`spinup_drift_fac_per_year`](@ref) of the forcing over the trailing `drift_window` cycles, and
+stops at the `simulation_years_maximum` ceiling ($SPINUP_SIMULATION_YEARS_MAXIMUM simulated years) if
+it has not. That tolerance is $SPINUP_DRIFT_FAC_PER_YEAR m of air per year on glaciers and in the
+percolation zone, and tightens to as little as $SPINUP_DRIFT_FAC_PER_YEAR_MIN m per year where the
+snowfall is low and the firn relaxes slowly. Any criterion given replaces it. Pass `convergence_drift_fac_per_year = nothing` and no other criterion to run to the
 ceiling without a convergence test.
 
 # Keyword arguments
@@ -178,8 +197,8 @@ ceiling without a convergence test.
   ([`firn_air_content`](@ref)), see above.
 - `convergence_drift_fac_per_year`: the firn-air-content drift criterion as a rate [m of air per
   year], converted to `convergence_drift_fac` [m per cycle] with the cycle length of `cf`. The
-  default, `missing`, is $SPINUP_DRIFT_FAC_PER_YEAR when no other criterion is given and none
-  otherwise; `nothing` is none. Cannot be combined with `convergence_drift_fac`.
+  default, `missing`, is [`spinup_drift_fac_per_year`](@ref) of `cf` when no other criterion is
+  given and none otherwise; `nothing` is none. Cannot be combined with `convergence_drift_fac`.
 - `drift_window`: trailing cycles the drift slope is fitted over (default
   $SPINUP_DRIFT_WINDOW). Must be ≥ 2. Shared by both drift criteria. The lower bound of the
   window when `drift_window_closeoff_fraction` is set.
@@ -239,7 +258,7 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
     if ismissing(convergence_drift_fac_per_year)
         given = convergence_delta_density !== nothing || convergence_drift_density !== nothing ||
                 convergence_delta_fac !== nothing || convergence_drift_fac !== nothing
-        convergence_drift_fac_per_year = given ? nothing : SPINUP_DRIFT_FAC_PER_YEAR
+        convergence_drift_fac_per_year = given ? nothing : spinup_drift_fac_per_year(cf, mp)
     end
     if convergence_drift_fac_per_year !== nothing
         convergence_drift_fac === nothing || throw(ArgumentError(

@@ -520,6 +520,16 @@ budget being checked.
 @inline energy_tolerance(E_reference::Real) = max(E_TOLERANCE, 1e-12 * abs(E_reference))
 
 # Default convergence of `gemb_spinup`: firn-air-content drift [m of air per year] and the ceiling
-# [simulated years] it shares with `gemb_spinup_ground`. See the `gemb_spinup` docstring.
+# [simulated years] it shares with `gemb_spinup_ground`. See the `gemb_spinup` docstring and
+# [`spinup_drift_fac_per_year`](@ref).
+#
+# The drift tolerance is a fraction of the column's burial rate, the mean snowfall in metres of ice per year,
+# bounded below and above. A spinup that exits at tolerance `s` leaves the column drifting by up to `s` a year,
+# and how much that matters is set by how fast snow is buried: 1 cm a year is under 1 % of the burial of a
+# temperate glacier but about 14 % at a dry, cold plateau site (65 kg m-2 yr-1). At 2 % of burial the tolerance
+# stays at the upper bound wherever more than about 460 kg m-2 of snow falls a year, which includes most glaciers,
+# and tightens only where firn relaxes slowly: to about 1 mm a year on the East Antarctic plateau.
 const SPINUP_DRIFT_FAC_PER_YEAR = 0.01
-const SPINUP_SIMULATION_YEARS_MAXIMUM = 1000
+const SPINUP_DRIFT_FAC_PER_YEAR_MIN = 1.0e-4
+const SPINUP_DRIFT_FAC_BURIAL_FRACTION = 0.02
+const SPINUP_SIMULATION_YEARS_MAXIMUM = 5000
