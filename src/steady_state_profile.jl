@@ -190,9 +190,27 @@ function steady_state_profile(dz::AbstractVector, cs::ClimateSummary,
         gs_ρ[1] = gs_ρ[2] = gs_ρ[3] = ρ
         gs_w[1] = gs_w[2] = gs_w[3] = w_here
 
-        cfs_grain = _grain_forcing_step(dt_seconds, cs)
-        gs_re, gs_gdn, gs_gsp = calculate_grain_size(gs_T, gs_dz, gs_ρ, gs_w,
-            gs_re, gs_gdn, gs_gsp, cfs_grain, mp)
+        # Grains grow in sub-steps of at most `GRAIN_MARCH_SUBSTEP`, each with the stencil at the
+        # time since deposition `t` it represents: the annual wave at the parcel's phase, plus the
+        # weather-scale wave, whose steep near-surface gradients facet the grains. Past
+        # `GRAIN_MARCH_SUBSTEP_AGE` the parcel lies below those gradients and its grains grow
+        # slowly enough for one step.
+        n_sub = age - dt > GRAIN_MARCH_SUBSTEP_AGE ? 1 :
+                max(1, ceil(Int, dt_seconds / GRAIN_MARCH_SUBSTEP))
+        h_sub = dt_seconds / n_sub
+        cfs_grain = _grain_forcing_step(h_sub, cs)
+        z_up = max(z - dz_here, 0.0)
+        z_dn = z + dz_here
+        d_syn = thermal_damping_depth(cs.temperature_surface_mean, ρ, mp) *
+                sqrt(SYNOPTIC_PERIOD / SECONDS_PER_YEAR)
+        for k in 1:n_sub
+            t = (age - dt) * SECONDS_PER_YEAR + (k - 0.5) * h_sub
+            gs_T[1] = _march_stencil_temperature(z_up, ρ, t, d_syn, cs, mp)
+            gs_T[2] = _march_stencil_temperature(z, ρ, t, d_syn, cs, mp)
+            gs_T[3] = _march_stencil_temperature(z_dn, ρ, t, d_syn, cs, mp)
+            gs_re, gs_gdn, gs_gsp = calculate_grain_size(gs_T, gs_dz, gs_ρ, gs_w,
+                gs_re, gs_gdn, gs_gsp, cfs_grain, mp)
+        end
 
         push!(z_curve, z)
         push!(age_curve, age)
@@ -458,7 +476,7 @@ It remains self-limiting where it acts: at the cold-content cap it equals
 mean itself is above freezing.
 """
 @inline function _steady_state_temperature(z::Real, ρ::Real, cs::ClimateSummary,
-    mp::ModelParameters)
+    mp::ModelParameters, t::Union{Nothing,Real}=nothing)
     T_bar = cs.temperature_surface_mean
     d = thermal_damping_depth(T_bar, ρ, mp)
 
@@ -469,7 +487,21 @@ mean itself is above freezing.
 
     latent = cs.latent_warming * exp(-Float64(z) / z_annual)
     decay = exp(-z / d)
-    T = T_bar + latent + cs.temperature_amplitude * decay * cos(cs.temperature_phase - z / d)
+    # `t` [s] advances the annual wave from its phase at the start of the record.
+    phase = t === nothing ? cs.temperature_phase :
+            cs.temperature_phase - 2π * Float64(t) / SECONDS_PER_YEAR
+    T = T_bar + latent + cs.temperature_amplitude * decay * cos(phase - z / d)
+    return min(T, CtoK)
+end
+
+# Temperature [K] of the initial guess's grain stencil at depth `z` [m], `t` [s] into the record:
+# `_steady_state_temperature` with the annual wave at that time, plus the weather-scale wave of
+# amplitude `cs.temperature_synoptic_amplitude` and period `SYNOPTIC_PERIOD`, damped over `d_syn`
+# [m] with its phase lag. Capped at the melting point.
+@inline function _march_stencil_temperature(z::Float64, ρ::Float64, t::Float64, d_syn::Float64,
+    cs::ClimateSummary, mp::ModelParameters)
+    T = _steady_state_temperature(z, ρ, cs, mp, t) +
+        cs.temperature_synoptic_amplitude * exp(-z / d_syn) * cos(2π * t / SYNOPTIC_PERIOD - z / d_syn)
     return min(T, CtoK)
 end
 

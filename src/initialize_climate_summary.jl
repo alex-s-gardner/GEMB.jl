@@ -46,6 +46,10 @@ relative to any model integration.
   above `CtoK`.
 - `temperature_amplitude`, `temperature_phase`: amplitude [K] and phase [rad] of
   the fitted annual cycle, `T(t) = T̄ + A·cos(ωt − φ)`.
+- `temperature_synoptic_amplitude`: amplitude [K] of the day-to-day swings of air temperature
+  about its seasonal course, `√2` times the standard deviation of the daily mean air temperature
+  about its centred 31-day running mean. It drives the near-surface temperature gradients that
+  facet grains in the initial guess ([`steady_state_profile`](@ref)).
 - `latent_warming`: `LF·refreeze/(c_p·accumulation_effective)`, the mean
   warming from refreezing latent heat. It is the warming of **one annual accumulation
   layer**, so it is applied over that layer's depth rather than to the whole column; see
@@ -67,6 +71,7 @@ struct ClimateSummary
     temperature_surface_mean::Float64
     temperature_amplitude::Float64
     temperature_phase::Float64
+    temperature_synoptic_amplitude::Float64
     latent_warming::Float64
     wind_speed_mean::Float64
     pressure_air_mean::Float64
@@ -230,7 +235,7 @@ function initialize_climate_summary(cf::ClimateForcing, mp::ModelParameters;
 
     return ClimateSummary(accumulation, rainfall, melt, refreeze, balance, A_eff,
         T_mean, Float64(cf.temperature_air_effective), T_surface_mean,
-        T_amplitude, T_phase, latent_warming,
+        T_amplitude, T_phase, _synoptic_amplitude(T_air, dt), latent_warming,
         wind_mean, pressure_mean, zT_obs, zW_obs)
 end
 
@@ -481,4 +486,29 @@ zero.
         shortwave_downward=sw, longwave_downward=lw, vapor_pressure=vapor,
         temperature_air_mean=T_air, wind_speed_mean=wind,
         temperature_observation_height=zT_obs, wind_observation_height=zW_obs)
+end
+
+"""
+    _synoptic_amplitude(T_air, dt) -> A [K]
+
+Amplitude of the day-to-day swings of the air temperature series `T_air` [K], at time step `dt`
+[s], about its seasonal course: `√2` times the standard deviation of its daily means about their
+centred 31-day running mean (truncated at the ends of the record), the amplitude of a sinusoid
+with that variance. 0 for a record shorter than a day.
+"""
+function _synoptic_amplitude(T_air::AbstractVector{<:Real}, dt::Real)
+    n_day = max(1, round(Int, 86400.0 / dt))
+    n = length(T_air) ÷ n_day
+    n < 2 && return 0.0
+    daily = [sum(@view T_air[(k-1)*n_day+1:k*n_day]) / n_day for k in 1:n]
+    # Running sums give each centred window mean in one pass.
+    c = cumsum(daily)
+    half = SYNOPTIC_WINDOW_DAYS ÷ 2
+    s2 = 0.0
+    for k in 1:n
+        lo, hi = max(1, k - half), min(n, k + half)
+        m = (c[hi] - (lo > 1 ? c[lo-1] : 0.0)) / (hi - lo + 1)
+        s2 += (daily[k] - m)^2
+    end
+    return sqrt(2.0 * s2 / n)
 end
