@@ -529,6 +529,17 @@ budget being checked.
 # temperate glacier but about 14 % at a dry, cold plateau site (65 kg m-2 yr-1). At 2 % of burial the tolerance
 # stays at the upper bound wherever more than about 460 kg m-2 of snow falls a year, which includes most glaciers,
 # and tightens only where firn relaxes slowly: to about 1 mm a year on the East Antarctic plateau.
+# The initial guess (`steady_state_profile`) grows grains in sub-steps of at most this many seconds:
+# the metamorphism laws are explicit rates fitted for model steps of hours, while one march step near
+# the surface spans months of burial and would in a single step carry fresh snow to the grain cap.
+const GRAIN_MARCH_SUBSTEP = 21600.0
+# Age [yr] of the parcel beyond which the initial guess grows its grains in one step per march step.
+const GRAIN_MARCH_SUBSTEP_AGE = 5.0
+# Period [s] of the weather-scale temperature wave the initial guess applies to its grain stencil,
+# and the window [days] of the running mean the summary measures that wave's amplitude against.
+const SYNOPTIC_PERIOD = 5 * 86400.0
+const SYNOPTIC_WINDOW_DAYS = 31
+
 const SPINUP_DRIFT_FAC_PER_YEAR = 0.01
 const SPINUP_DRIFT_FAC_PER_YEAR_MIN = 1.0e-4
 const SPINUP_DRIFT_FAC_BURIAL_FRACTION = 0.02

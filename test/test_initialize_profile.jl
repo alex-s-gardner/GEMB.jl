@@ -650,3 +650,54 @@ end
         @test T ≈ T_eq atol = 1e-3
     end
 end
+
+@testset "Climate summary: synoptic temperature amplitude" begin
+    # A 10-day sinusoid of amplitude 4 K on a smooth seasonal cycle is recovered: the 31-day
+    # running mean removes the seasonal course and leaves the weather-scale swing, which the daily
+    # means damp by under 2 % at this period.
+    n = 365 * 2
+    t_days = (0:8n-1) ./ 8
+    seasonal = 250.0 .+ 10.0 .* cos.(2π .* t_days ./ 365.25)
+    @test GEMB._synoptic_amplitude(seasonal .+ 4.0 .* sin.(2π .* t_days ./ 10), 3 * 3600.0) ≈ 4.0 rtol = 0.05
+    # About a smooth 10 K seasonal course alone, only the curvature the running mean leaves (0.1 K).
+    @test GEMB._synoptic_amplitude(seasonal, 3 * 3600.0) < 0.2
+    # None in a record shorter than a day.
+    @test GEMB._synoptic_amplitude(fill(250.0, 4), 3 * 3600.0) == 0.0
+    # The daily synthetic forcing is that smooth seasonal cycle.
+    cf = _dry_snow_forcing()
+    cs = GEMB.initialize_climate_summary(cf, GEMB.ModelParameters())
+    @test cs.temperature_synoptic_amplitude < 0.2
+end
+
+@testset "Steady-state init: grains grow in sub-steps" begin
+    # One march step near the surface spans months of burial at a dry site. Grown in one step at
+    # the hourly-fitted rate, fresh snow would reach the grain cap within the top metres; sub-stepped,
+    # the near-surface grains stay fine and coarsen steadily with depth.
+    cf = _dry_snow_forcing(precip=0.3)
+    mp = GEMB.ModelParameters()
+    profile = GEMB.initialize_profile(mp, cf)
+    re = collect(profile[:grain_radius])
+    z = -GEMB.dz2z(collect(profile[:dz]))
+    @test re[argmin(abs.(z .- 1.0))] < 0.5
+    @test re[argmin(abs.(z .- 1.0))] < re[argmin(abs.(z .- 20.0))]
+    @test all(GEMB.RE_NEW_SNOW - 1e-9 .<= re .<= GEMB.GRAIN_RADIUS_ICE + 1e-9)
+
+    # The stencil temperature is the annual wave at the parcel's time plus the weather-scale wave,
+    # both damped with depth, and never above the melting point.
+    cs = GEMB.initialize_climate_summary(cf, mp)
+    ρ = 350.0
+    d_syn = GEMB.thermal_damping_depth(cs.temperature_surface_mean, ρ, mp) *
+            sqrt(GEMB.SYNOPTIC_PERIOD / GEMB.SECONDS_PER_YEAR)
+    for t in (0.0, 1.0e6, 1.3e7)
+        T = GEMB._march_stencil_temperature(0.3, ρ, t, d_syn, cs, mp)
+        T_annual = GEMB._steady_state_temperature(0.3, ρ, cs, mp, t)
+        @test T ≈ min(T_annual + cs.temperature_synoptic_amplitude * exp(-0.3 / d_syn) *
+                      cos(2π * t / GEMB.SYNOPTIC_PERIOD - 0.3 / d_syn), GEMB.CtoK)
+        @test T <= GEMB.CtoK
+    end
+    # Advancing the annual wave by a year returns it to where it started.
+    @test GEMB._steady_state_temperature(0.3, ρ, cs, mp, GEMB.SECONDS_PER_YEAR) ≈
+          GEMB._steady_state_temperature(0.3, ρ, cs, mp, 0.0)
+    @test GEMB._steady_state_temperature(0.3, ρ, cs, mp, 0.0) ≈
+          GEMB._steady_state_temperature(0.3, ρ, cs, mp)
+end
