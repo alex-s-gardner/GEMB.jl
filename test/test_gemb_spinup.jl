@@ -665,15 +665,16 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
         @test_throws ErrorException gemb_spinup(profile, forcing, params;
             simulation_years_maximum=1 * GEMB._years_per_cycle(forcing), convergence_drift_fac=1.0, drift_window=1)
 
-        # With no criterion given, the default drift of firn air content applies: 1 cm of air
-        # per year, converted to the per-cycle slope the criterion fits. Two cycles cannot fill
-        # its window, so the spinup runs to the ceiling unconverged.
+        # With no criterion given, the default drift of firn air content applies: the forcing's
+        # burial-scaled tolerance, converted to the per-cycle slope the criterion fits. Two cycles
+        # cannot fill its window, so the spinup runs to the ceiling unconverged.
         ypc = GEMB._years_per_cycle(forcing)
         pn = DimensionalData.metadata(gemb_spinup(profile, forcing, params; simulation_years_maximum=2 * ypc))
         @test pn[:spinup_converged] == false
         @test pn[:spinup_cycles] == 2
-        @test pn[:spinup_convergence_drift_fac] ≈ GEMB.SPINUP_DRIFT_FAC_PER_YEAR * ypc
-        @test pn[:spinup_convergence_drift_fac_per_year] ≈ GEMB.SPINUP_DRIFT_FAC_PER_YEAR
+        tol = GEMB.spinup_drift_fac_per_year(forcing, params)
+        @test pn[:spinup_convergence_drift_fac] ≈ tol * ypc
+        @test pn[:spinup_convergence_drift_fac_per_year] ≈ tol
         @test pn[:spinup_convergence_delta_fac] === nothing
         @test pn[:spinup_convergence_delta_density] === nothing
         @test pn[:spinup_drift_window] == GEMB.SPINUP_DRIFT_WINDOW
@@ -833,4 +834,21 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
         @test_throws "at least one convergence criterion" gemb_spinup(p_hl, cf, mp;
             require_convergence=true, convergence_drift_fac_per_year=nothing)
     end
+end
+
+@testset "spinup_drift_fac_per_year: a fraction of the burial rate, bounded" begin
+    mp = ModelParameters()
+    tol(a) = GEMB.spinup_drift_fac_per_year((; accumulation_mean = a), mp)
+    # Wet glacier and percolation-zone snowfall: the upper bound.
+    @test tol(3000.0) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR
+    @test tol(500.0) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR
+    # Dry snow: a fixed fraction of the burial rate in metres of ice a year.
+    @test tol(220.0) ≈ GEMB.SPINUP_DRIFT_FAC_BURIAL_FRACTION * 220.0 / mp.density_ice rtol = 1e-14
+    @test tol(65.0) ≈ GEMB.SPINUP_DRIFT_FAC_BURIAL_FRACTION * 65.0 / mp.density_ice rtol = 1e-14
+    @test tol(65.0) < tol(220.0) < GEMB.SPINUP_DRIFT_FAC_PER_YEAR
+    # The driest sites: the lower bound.
+    @test tol(1.0) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR_MIN
+    # No usable mean snowfall: the upper bound.
+    @test tol(NaN) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR
+    @test tol(0.0) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR
 end
