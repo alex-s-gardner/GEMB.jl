@@ -107,7 +107,7 @@ end
     mp = GEMB.ModelParameters()
 
     cycle = forcing_climatology(cf; method=:representative, model_parameters=mp,
-                                n_years=1, verbose=false)
+                                n_years=1, normalize=false, verbose=false)
     md = DimensionalData.metadata(cycle)
     chosen = md[:climatology_representative_year]
 
@@ -124,6 +124,57 @@ end
     # ...and the averaged cycle is *not* the raw data, which is what makes the above a real
     # distinction rather than a tautology on this forcing.
     @test collect(forcing_climatology(cf)[:temperature_air]) != collect(cf[:temperature_air])[src]
+end
+
+@testset "forcing_climatology: :representative normalizes the block to the window" begin
+    # Every year differs in temperature and snowfall, so any block departs from the window in both.
+    cf = _multiyear_forcing(; warm_years=(), base_temperature=255.0)
+    times = collect(DimensionalData.lookup(DimensionalData.dims(cf, Ti)))
+    y = year.(times)
+    T = collect(cf[:temperature_air]) .+ 1.5 .* (y .- 1992)
+    P = collect(cf[:precipitation]) .* (1 .+ 0.2 .* (y .- 1992))
+    cf = initialize_forcing(times, T, collect(cf[:pressure_air]), P, collect(cf[:wind_speed]),
+        collect(cf[:shortwave_downward]), collect(cf[:longwave_downward]), collect(cf[:vapor_pressure]);
+        temperature_air_mean=Statistics.mean(T), wind_speed_mean=3.0, precipitation_mean=Statistics.mean(P) * 365,
+        temperature_observation_height=2.0, wind_observation_height=10.0)
+    mp = GEMB.ModelParameters()
+    snow(P, T) = sum(GEMB.snowfall_mass(P[i], T[i], NaN, mp.rain_temperature_threshold) for i in eachindex(P, T))
+
+    raw = forcing_climatology(cf; method=:representative, model_parameters=mp, n_years=2,
+                              normalize=false, verbose=false)
+    cycle = forcing_climatology(cf; method=:representative, model_parameters=mp, n_years=2, verbose=false)
+    md = DimensionalData.metadata(cycle)
+    @test md[:climatology_representative_year] == DimensionalData.metadata(raw)[:climatology_representative_year]
+
+    Tc, Pc = collect(cycle[:temperature_air]), collect(cycle[:precipitation])
+    @test Statistics.mean(Tc) ≈ Statistics.mean(T)
+    @test snow(Pc, Tc) / 2 ≈ snow(P, T) / 5
+    # A uniform shift and a uniform scale: the block's own weather sequence is kept.
+    @test Tc .- collect(raw[:temperature_air]) ≈ fill(md[:climatology_temperature_shift], length(Tc))
+    @test Pc ≈ collect(raw[:precipitation]) .* md[:climatology_snowfall_scale]
+    @test md[:climatology_temperature_shift] != 0 && md[:climatology_snowfall_scale] != 1
+    for layer in (:shortwave_downward, :longwave_downward, :wind_speed, :vapor_pressure, :pressure_air)
+        @test collect(cycle[layer]) == collect(raw[layer])
+    end
+    @test md[:climatology_window_melt_ratio] <= GEMB.NORMALIZE_TEMPERATURE_MELT_RATIO_MAX
+    @test DimensionalData.metadata(raw)[:climatology_temperature_shift] == 0.0
+    @test DimensionalData.metadata(raw)[:climatology_snowfall_scale] == 1.0
+end
+
+@testset "forcing_climatology: a melting block keeps its temperature" begin
+    # One warm year melts, so the window's melt is far above `NORMALIZE_TEMPERATURE_MELT_RATIO_MAX` of
+    # its snowfall: the block is scaled to the window's snowfall but its temperature is not shifted.
+    cf = _multiyear_forcing(years=1990:1994, warm_years=(1992,), warm_offset=20.0)
+    mp = GEMB.ModelParameters()
+    raw = forcing_climatology(cf; method=:representative, model_parameters=mp, n_years=2,
+                              normalize=false, verbose=false)
+    cycle = forcing_climatology(cf; method=:representative, model_parameters=mp, n_years=2, verbose=false)
+    md = DimensionalData.metadata(cycle)
+    # The premise: the window melts more than the threshold fraction of its snowfall.
+    @test md[:climatology_window_melt_ratio] > GEMB.NORMALIZE_TEMPERATURE_MELT_RATIO_MAX
+    @test md[:climatology_temperature_shift] == 0.0
+    @test collect(cycle[:temperature_air]) == collect(raw[:temperature_air])
+    @test collect(cycle[:precipitation]) ≈ collect(raw[:precipitation]) .* md[:climatology_snowfall_scale]
 end
 
 @testset "forcing_climatology: :representative selects on melt" begin

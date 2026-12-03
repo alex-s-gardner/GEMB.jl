@@ -12,7 +12,8 @@ discard partial years. They differ in what they do with the complete years that 
 - `method = :average` (default) — average every field across the years, slot by slot. The
   historical behaviour, and bit-identical to it.
 - `method = :representative` — select a block of `n_years` consecutive **real** years whose mean
-  melt matches the record's, and repeat that block. Requires `model_parameters`; see below.
+  melt matches the record's, set its snowfall (and, where the record barely melts, its mean air
+  temperature) to the record's (`normalize`), and repeat that block. Requires `model_parameters`; see below.
 
 Returns a new `ClimateForcing` holding one year under `:average`, or `n_years` under
 `:representative`. The time step and scalar metadata
@@ -135,6 +136,12 @@ without lowering the work.
   over 9 melting Greenland sites: median joint (melt, accumulation) error 4.0% -> 3.5%, firing at
   4 sites — a small average gain whose value is bounding the 30% tail rather than shifting the
   median.
+- `normalize`: for `:representative`, scale the selected block's precipitation so its annual
+  snowfall equals that of the window's complete years and, where the window's melt is at most
+  [`NORMALIZE_TEMPERATURE_MELT_RATIO_MAX`](@ref) of its snowfall, shift its air temperature to the
+  window's mean (default `true`; see [`_normalize_block`](@ref)). Selection and the accumulation guard work
+  on the block as it occurred; normalizing changes only the cycle returned, whose metadata records
+  the shift and scale (`climatology_temperature_shift`, `climatology_snowfall_scale`).
 - `profile`: for `:representative`, the column the candidate years are integrated on. Defaults to
   [`initialize_profile`](@ref)`(model_parameters, cf)`. Only the *ranking* depends on it, never the
   forcing returned. Built even under `rank_by = :estimate`, which does not use it, because the
@@ -244,6 +251,7 @@ function forcing_climatology(cf::ClimateForcing; window=nothing,
                              statistic::Symbol=:mean,
                              rank_by::Symbol=:model,
                              fallback_accumulation_tolerance=0.05,
+                             normalize::Bool=true,
                              profile=nothing,
                              verbose::Bool=true)
 
@@ -254,7 +262,7 @@ function forcing_climatology(cf::ClimateForcing; window=nothing,
         return _representative_block(cf, model_parameters; n_years=n_years, window=window,
                                      statistic=statistic, rank_by=rank_by,
                                      fallback_accumulation_tolerance=fallback_accumulation_tolerance,
-                                     profile=profile, verbose=verbose)
+                                     normalize=normalize, profile=profile, verbose=verbose)
     elseif method !== :average
         throw(ArgumentError(
             "method must be :average or :representative, got $(repr(method))"))
@@ -321,7 +329,7 @@ function forcing_climatology(cf::ClimateForcing; window=nothing,
 end
 
 """
-    _representative_block(cf, mp; n_years, window, statistic, rank_by, profile, verbose)
+    _representative_block(cf, mp; n_years, window, statistic, rank_by, normalize, profile, verbose)
 
 The `method = :representative` path of [`forcing_climatology`](@ref): return a **block of
 `n_years` consecutive real years** whose mean melt best matches the record, unmodified, so every
@@ -362,6 +370,7 @@ function _representative_block(cf::ClimateForcing, mp::ModelParameters;
                                n_years::Integer=3, window=nothing,
                                statistic::Symbol=:mean, rank_by::Symbol=:model,
                                fallback_accumulation_tolerance=0.05,
+                               normalize::Bool=true,
                                profile=nothing, verbose::Bool=true)
 
     statistic in (:mean, :median) ||
@@ -470,7 +479,17 @@ function _representative_block(cf::ClimateForcing, mp::ModelParameters;
         _warn_cycle_melt_ratio(cycle_summary, sel.block_years)
     end
 
-    return _stamp_representative(sel.cycle, sel.block_years, cy.steps_per_year, window;
+    # The window's melt over its snowfall, from the candidate years' own integrations where they were
+    # run and from the summary's estimate under `:estimate`.
+    window_melt = year_scores === nothing ? record_summary.melt :
+                  Statistics.mean(first(x) for x in year_scores)
+    window_melt_ratio = acc_record > 0 ? window_melt / acc_record : Inf
+    cycle, temperature_shift, snowfall_scale = normalize ?
+        _normalize_block(sel.cycle, cf, cy, mp;
+                         shift_temperature=window_melt_ratio <= NORMALIZE_TEMPERATURE_MELT_RATIO_MAX) :
+        (sel.cycle, 0.0, 1.0)
+    return _stamp_representative(cycle, sel.block_years, cy.steps_per_year, window;
+                                 temperature_shift, snowfall_scale, window_melt_ratio,
                                  rank_by=effective_rank,
                                  accumulation_error=accumulation_error,
                                  melt_ratio=cycle_summary.accumulation > 0 ?
@@ -647,6 +666,60 @@ function _years_slice(cf::ClimateForcing, cy, years)
     )
 end
 
+"""
+    NORMALIZE_TEMPERATURE_MELT_RATIO_MAX
+
+The window melt-to-snowfall ratio at or below which [`_normalize_block`](@ref) shifts the selected
+block's air temperature to the window's mean. Above it the block keeps its own temperature: the
+block was selected for its melt, and a shift of a fraction of a kelvin changes that melt and the
+firn it sets. At Dye-2 (ratio 0.16 over 1951-1980 under corrected ERA5-Land) a +0.55 K shift of the
+selected block took the spun-up firn air content from 17.3 to 13.6 m, against 16.4 m for a spin-up
+on the whole window.
+"""
+const NORMALIZE_TEMPERATURE_MELT_RATIO_MAX = 0.05
+
+"""
+    _normalize_block(block, cf, cy, mp; shift_temperature=true) -> (block, temperature_shift, snowfall_scale)
+
+The selected block with its annual snowfall, and with `shift_temperature` its mean air temperature,
+set to those of the window's complete years: `temperature_air` shifted by the difference of the
+means [K], then `precipitation` scaled so the block's annual snowfall ([`snowfall_mass`](@ref) at
+`mp.rain_temperature_threshold`, on the block's temperature after any shift) equals the window's.
+Rain scales with it; every other layer, and the timing of every event, is the block's own.
+
+The firn column a spin-up equilibrates to is set by the snowfall that buries it and the temperature
+it is buried at, and the candidate blocks of a window differ in both: at the Derwael Ice Rise the
+3-year blocks of 1951-1980 carry 258 to 386 kg m⁻² yr⁻¹ of snowfall and spin up to 16 to 21 m of firn
+air content. Where the window barely melts, normalizing both makes the spun-up column depend on the
+window's climate rather than on which block is selected. Where it melts, the block is the one whose
+melt matches the window's, and only its snowfall is scaled (see
+[`NORMALIZE_TEMPERATURE_MELT_RATIO_MAX`](@ref)). A block without snowfall is returned with its
+precipitation unscaled.
+"""
+function _normalize_block(block::ClimateForcing, cf::ClimateForcing, cy, mp::ModelParameters;
+                          shift_temperature::Bool=true)
+    idx = cy.complete_idx
+    T_block = parent(block.temperature_air)
+    shift = shift_temperature ?
+        Statistics.mean(view(parent(cf.temperature_air), idx)) - Statistics.mean(T_block) : 0.0
+    T = T_block .+ shift
+
+    snow(P, T, f) = sum(snowfall_mass(P[i], T[i], f[i], mp.rain_temperature_threshold)
+                        for i in eachindex(P, T, f); init=0.0)
+    years_window = length(idx) / cy.steps_per_year
+    years_block = length(T) / cy.steps_per_year
+    window_snow = snow(view(parent(cf.precipitation), idx), view(parent(cf.temperature_air), idx),
+                       view(parent(cf.snowfall_fraction), idx)) / years_window
+    P = parent(block.precipitation)
+    block_snow = snow(P, T, parent(block.snowfall_fraction)) / years_block
+    scale = block_snow > 0 ? window_snow / block_snow : 1.0
+
+    tdim = dims(block.temperature_air)
+    out = rebuild(block; data=merge(DD.layers(block),
+                                    (temperature_air=DimArray(T, tdim), precipitation=DimArray(P .* scale, tdim))))
+    return out, shift, scale
+end
+
 # Stamp the selected block with climatology provenance. `climatology_n_years` is the number of
 # years the *cycle contains*, which for this path is the block length rather than the number of
 # years averaged; `climatology_representative_year` records the years chosen (a single `Int` for
@@ -654,6 +727,7 @@ end
 # from `:average` after the fact. The requested `window` is preserved when given, so the
 # provenance still says what was asked for and not only what was selected from it.
 function _stamp_representative(cf::ClimateForcing, years, steps_per_year::Integer, window;
+                               temperature_shift=0.0, snowfall_scale=1.0, window_melt_ratio=NaN,
                                rank_by::Symbol, accumulation_error, melt_ratio)
     times = collect(lookup(dims(cf.temperature_air, Ti)))
     ys = Int.(collect(years))
@@ -670,6 +744,12 @@ function _stamp_representative(cf::ClimateForcing, years, steps_per_year::Intege
         # `climatology_rank_by` is the ranking actually used, which differs from the requested one
         # when the accumulation fallback fired.
         climatology_rank_by = rank_by,
+        # The block's departure from the window before `_normalize_block`; 0 K and 1 when it
+        # was not normalized. `climatology_accumulation_error` is that of the block as selected.
+        climatology_temperature_shift = Float64(temperature_shift),
+        climatology_snowfall_scale = Float64(snowfall_scale),
+        # The window's melt over its snowfall, which decides whether the temperature is shifted.
+        climatology_window_melt_ratio = Float64(window_melt_ratio),
         climatology_accumulation_error = Float64(accumulation_error),
         climatology_melt_ratio = Float64(melt_ratio),
     ))
