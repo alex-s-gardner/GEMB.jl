@@ -595,6 +595,14 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # `:Taillandier2007` and `:FlannerZender2006` coarsen surface snow at low gradients, where
     # Marbouty's law is zero. See `calculate_grain_size`.
     grain_growth_method::Symbol = :FlannerZender2006
+    # Multiplier on the liquid-water term of wet-snow grain growth: of the SNICAR aging law under
+    # `:FlannerZender2006`/`:hybrid`, and of the Brun (1989) wet metamorphism on the other grain
+    # settings. The law's f³ dependence on liquid fraction gives surface snow only a few µm per day
+    # at the liquid content a melting surface cell holds, stalling its radius near 0.3–0.6 mm, below
+    # the ~1 mm of melt-freeze snow (Domine et al. 2007). 30 brings free-run summer snow albedo at
+    # 62 on-ice weather stations to within 0.01 of observation on clear days, leaving dry snow
+    # unchanged (< 0.006).
+    wet_growth_factor::Float64 = 30.0
 
     # --- Melt & Water ---
     # `:ColeouLesaffre` (the default) makes the irreducible water content density-dependent

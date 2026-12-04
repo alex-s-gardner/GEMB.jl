@@ -485,3 +485,12 @@ end
     @test GEMB.surface_layer_over_snow([300.0, 400.0])
     @test !GEMB.surface_layer_over_snow([300.0])
 end
+
+@testset "Wet-snow grain growth factor" begin
+    @test GEMB.initialize_parameters().wet_growth_factor == 30.0
+    @test_throws "wet_growth_factor must be ≥ 0" GEMB.initialize_parameters(; wet_growth_factor = -1.0)
+    # Wet snow coarsens faster with a larger factor; dry snow (no liquid) is unaffected.
+    r, T, g, ρ, dt = 300.0, 273.15, 0.0, 450.0, 3600.0
+    @test GEMB.snicar_aging_radius(r, T, g, ρ, 0.03, dt, 30.0) > GEMB.snicar_aging_radius(r, T, g, ρ, 0.03, dt, 1.0)
+    @test GEMB.snicar_aging_radius(r, T, g, ρ, 0.0, dt, 30.0) == GEMB.snicar_aging_radius(r, T, g, ρ, 0.0, dt, 1.0)
+end

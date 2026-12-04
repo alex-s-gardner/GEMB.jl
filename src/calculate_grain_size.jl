@@ -247,7 +247,7 @@ function calculate_grain_size(temperature::Vector{Float64}, dz::Vector{Float64},
             else
                 # WET SNOW METAMORPHISM (Brun, 1989)
                 lwci = _grain_lwc(water[i], density[i], dz[i])
-                E = (1.28e-8 + 4.22e-10 * (lwci^3)) * (dt_days * 86400)   # [mm^3 s^-1]
+                E = (1.28e-8 + mp.wet_growth_factor * 4.22e-10 * (lwci^3)) * (dt_days * 86400)   # [mm^3 s^-1]
                 gsz[i] = 2 * (3 / (pi * 4) * ((4 / 3) * pi * (gsz[i] / 2)^3 + E))^(1 / 3)
             end
         end
@@ -278,7 +278,7 @@ function calculate_grain_size(temperature::Vector{Float64}, dz::Vector{Float64},
             M = density[i] * dz[i]
             r = snicar_aging_radius(500 * gsz[i], temperature[i],
                 _grain_gradient(temperature, dz, i, m), (M + water[i]) / dz[i],
-                water[i] / (M + water[i]), cfs.dt)
+                water[i] / (M + water[i]), cfs.dt, mp.wet_growth_factor)
             gsz[i] = r / 500
         end
     end

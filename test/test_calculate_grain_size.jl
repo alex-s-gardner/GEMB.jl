@@ -364,13 +364,14 @@ end
     @test gd[2] ≈ 0.8 - θ^3 / 16 * dt_d rtol = 1e-12
     @test gs[2] ≈ 0.2 + θ^3 / 16 * dt_d rtol = 1e-12
 
-    # Brun (1989) wet growth: d³ grows by (6/π)(1.28e-8 + 4.22e-10·θ³)·dt [mm³ s⁻¹].
+    # Brun (1989) wet growth, its liquid-water term scaled by `mp.wet_growth_factor` w:
+    # d³ grows by (6/π)(1.28e-8 + w·4.22e-10·θ³)·dt [mm³ s⁻¹].
     W = 1.5
     d0 = 1.0
     r, _, _ = GEMB.calculate_grain_size(fill(GEMB.CtoK, 3), dz, fill(300.0, 3), fill(W, 3),
         fill(d0 / 2, 3), zeros(3), fill(1.0, 3), cfs, mp)
     θ = 100 * W / (300.0 * 0.1)
-    @test 2 * r[2] ≈ (d0^3 + (6 / π) * (1.28e-8 + 4.22e-10 * θ^3) * dt)^(1 / 3) rtol = 1e-12
+    @test 2 * r[2] ≈ (d0^3 + (6 / π) * (1.28e-8 + mp.wet_growth_factor * 4.22e-10 * θ^3) * dt)^(1 / 3) rtol = 1e-12
 
     # Marbouty at −10 °C, ρ = 200, ∇T = 30 K/m: F = 0.8, H = 0.8, G = 0.29, Q = 0.016704 mm/d.
     @test GEMB._marbouty_Q(GEMB.CtoK - 10.0, 200.0, 30.0) ≈ 0.8 * 0.8 * 0.29 * 0.09 rtol = 1e-12
@@ -556,7 +557,8 @@ end
     # density (M + W)/dz.
     M = 350.0 * 0.05
     @test run(:FlannerZender2006, 0.3, w)[1][1] ≈
-          GEMB.snicar_aging_radius(300.0, 258.15, 0.0, (M + 0.5) / 0.05, 0.5 / (M + 0.5), 86400.0) / 1000 rtol = 1e-14
+          GEMB.snicar_aging_radius(300.0, 258.15, 0.0, (M + 0.5) / 0.05, 0.5 / (M + 0.5), 86400.0,
+                                   GEMB.initialize_parameters().wet_growth_factor) / 1000 rtol = 1e-14
     # SNICAR ages dendritic snow from its own radius, while dendricity and sphericity evolve as
     # under :hybrid.
     rd, dd, sd = run(:FlannerZender2006, 0.05, zeros(n), d)

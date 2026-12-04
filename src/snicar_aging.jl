@@ -77,18 +77,19 @@ table take its edge nodes. There is no interpolation between nodes.
 end
 
 """
-    snicar_aging_radius(r, T, gradient, density, liquid_fraction, dt) -> r_new [µm]
+    snicar_aging_radius(r, T, gradient, density, liquid_fraction, dt, wet_growth_factor = 1) -> r_new [µm]
 
 Effective radius [µm] of snow of radius `r` [µm] after a step of `dt` seconds, by the dry and
 wet growth of CLM5.0 (Technical Note eqs. 2.3.72, 2.3.73 and 2.3.75):
 
     dr_dry = (dr/dt)₀·(τ/(r − r₀ + τ))^(1/κ)·dt/3600
-    dr_wet = 10¹⁸·C₂·f³·dt/(4π·r²)
+    dr_wet = w·10¹⁸·C₂·f³·dt/(4π·r²)
 
 with τ, κ, (dr/dt)₀ from [`snicar_aging_parameters`](@ref) at the cell's temperature `T` [K],
 temperature gradient `gradient` [K m-1] and density `density` [kg m-3] (ice and liquid),
 `r₀ = SNICAR_RADIUS_FRESH`, `C₂ = SNICAR_LIQUID_GROWTH` [m3 s-1], and `f` the liquid mass
-fraction `liquid_fraction` capped at `SNICAR_LIQUID_FRACTION_MAX`. The two are summed: CLM
+fraction `liquid_fraction` capped at `SNICAR_LIQUID_FRACTION_MAX`, and `w` the multiplier
+`wet_growth_factor` (`ModelParameters.wet_growth_factor`). The two are summed: CLM
 drops the dry term `C₁` of Brun (1989) because dry aging is counted separately. The result is
 capped at `SNICAR_RADIUS_MAX`.
 
@@ -96,11 +97,11 @@ Snow finer than `r₀` (GEMB's fresh snow is `1000·RE_NEW_SNOW` = 50 µm) grows
 rate `(dr/dt)₀`. CLM raises such snow to `r₀` instead.
 """
 @inline function snicar_aging_radius(r::Float64, T::Float64, gradient::Float64,
-    density::Float64, liquid_fraction::Float64, dt::Float64)
+    density::Float64, liquid_fraction::Float64, dt::Float64, wet_growth_factor::Float64=1.0)
     τ, κ, drdt0 = snicar_aging_parameters(T, gradient, density)
     dr = drdt0 * (τ / (max(r - SNICAR_RADIUS_FRESH, 0.0) + τ))^(1 / κ) * (dt / 3600)
     f = min(liquid_fraction, SNICAR_LIQUID_FRACTION_MAX)
-    dr += 1e18 * dt * SNICAR_LIQUID_GROWTH * f^3 / (4 * pi * r * r)
+    dr += wet_growth_factor * 1e18 * dt * SNICAR_LIQUID_GROWTH * f^3 / (4 * pi * r * r)
     return min(r + dr, SNICAR_RADIUS_MAX)
 end
 
