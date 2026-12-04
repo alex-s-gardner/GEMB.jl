@@ -147,6 +147,7 @@ function validate_parameters(mp::ModelParameters)
     @assert 0 <= mp.cloud_fraction <= 1
     @assert mp.impurity_scavenging_efficiency >= 0 "impurity_scavenging_efficiency must be ≥ 0"
     @assert mp.impurity_scavenging_efficiency_retained >= 0 "impurity_scavenging_efficiency_retained must be ≥ 0"
+    @assert mp.wet_growth_factor >= 0 "wet_growth_factor must be ≥ 0 (got $(mp.wet_growth_factor))"
     @assert mp.impurity_dry_deposition_rate >= 0 "impurity_dry_deposition_rate must be ≥ 0 ppmw d-1 (got $(mp.impurity_dry_deposition_rate))"
     @assert mp.albedo_impurity_depth > 0 "albedo_impurity_depth must be positive"
     @assert mp.albedo_update_sigma_log_ssa >= 0 "albedo_update_sigma_log_ssa must be ≥ 0"
