@@ -56,6 +56,11 @@ const GEMB_CF_ATTRIBUTES = Dict{Symbol,CFAttrs}(
     :melt_ice => CFAttrs("kg m-2", "melt of the ice below the debris", "time: sum";
         comment="lower_boundary = :debris only: the glacier ice melted at the base of the " *
                 "debris by heat conducted through it. Included in melt and runoff."),
+    :evaporation_condensation_ground => CFAttrs("kg m-2",
+        "vapor exchanged with the ground or debris", "time: sum";
+        comment="lower_boundary = :ground and :debris: the part of evaporation_condensation " *
+                "exchanged with the soil or debris rather than the snow, positive for " *
+                "deposition. The pore water is held fixed, so this changes no column mass."),
     :runoff => CFAttrs("kg m-2", "meltwater runoff leaving the column",
         "time: sum"; standard_name="runoff_amount"),
     :refreeze => CFAttrs("kg m-2", "meltwater refrozen within the column",

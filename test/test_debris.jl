@@ -98,6 +98,14 @@ end
     @test sum(melt_ice) > 0
     @test all(parent(o[:melt]) .>= melt_ice)
     @test parent(o[:ice_flux]) .* mp.density_ice ≈ melt_ice
+    # The glacier's mass change: the snow's change less the ice melted, which the replacing ice
+    # leaves in the fluxes as precipitation, snow vapor exchange and runoff.
+    swe = parent(o[:snow_water_equivalent])
+    smb = parent(o[:precipitation]) .+ parent(o[:evaporation_condensation]) .-
+          parent(o[:evaporation_condensation_ground]) .+ parent(o[:blowing_snow]) .-
+          parent(o[:runoff])
+    @test cumsum(smb)[2:end] .- cumsum(smb)[1] ≈ (swe[2:end] .- swe[1]) .- cumsum(melt_ice)[2:end] .+
+          melt_ice[1] atol = 1e-6
     # Snow covers the debris in winter and melts out in summer, so both kinds of day occur.
     hs = parent(o[:snow_depth])
     @test any(==(0.0), hs) && any(>(0.1), hs)

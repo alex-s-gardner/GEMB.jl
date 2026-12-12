@@ -10,9 +10,10 @@ const GROUND_MONOLEVEL_LAYERS = (:melt, :runoff, :refreeze, :evaporation_condens
     :soil_temperature_005, :soil_temperature_010, :soil_temperature_020,
     :soil_temperature_050, :soil_temperature_100)
 const GROUND_PROFILE_LAYERS = (RESTART_LAYERS..., :material)
-# Monolevel layers a `lower_boundary = :debris` run adds: the melt of the ice below the debris
-# [kg m-2] and the ice that replaces it from below [m of ice], both interval sums.
-const DEBRIS_MONOLEVEL_LAYERS = (:melt_ice, :ice_flux)
+# Monolevel layers a `lower_boundary = :debris` run adds, all interval sums: the melt of the ice
+# below the debris [kg m-2], the ice that replaces it from below [m of ice], and the part of
+# `evaporation_condensation` exchanged with the debris rather than the snow [kg m-2].
+const DEBRIS_MONOLEVEL_LAYERS = (:melt_ice, :ice_flux, :evaporation_condensation_ground)
 
 _ground_monolevel_layers(mp::ModelParameters) = mp.lower_boundary === :debris ?
     (GROUND_MONOLEVEL_LAYERS..., DEBRIS_MONOLEVEL_LAYERS...) : GROUND_MONOLEVEL_LAYERS
@@ -34,10 +35,13 @@ with `material` saying which is which. Output layers:
 - `soil_temperature_005` … `soil_temperature_100` [K], instantaneous, at 0.05, 0.1, 0.2, 0.5 and
   1.0 m below the ground surface ([`ground_soil_temperature`](@ref));
 - the profile layers, `ground_snow_cells_max + ng` rows;
-- under `lower_boundary = :debris`, `melt_ice` [kg m-2], the melt of the ice below the debris
-  (also counted in `melt` and `runoff`), and `ice_flux` [m of ice], the ice that replaces it from
-  below, both interval sums. The debris and the resolved ice keep their thickness, so the
-  column's surface height changes by the snow depth change less the cumulative `ice_flux`.
+- under `lower_boundary = :debris`, interval sums of `melt_ice` [kg m-2], the melt of the ice
+  below the debris (also counted in `melt` and `runoff`), `ice_flux` [m of ice], the ice that
+  replaces it from below, and `evaporation_condensation_ground` [kg m-2], the part of
+  `evaporation_condensation` exchanged with the debris, whose pore water is held fixed. The
+  debris and the resolved ice keep their thickness, so the surface height changes by the snow
+  depth change less the cumulative `ice_flux`, and the glacier's mass by `precipitation +
+  evaporation_condensation - evaporation_condensation_ground + blowing_snow - runoff`.
 
 `evaporation_condensation` is the vapor exchanged with the snow and the ground together; the
 whole-run mass budget, checked under `verbose`, counts only the part exchanged with the snow,
@@ -88,7 +92,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
     sums = Dict(k => 0.0 for k in (:melt, :runoff, :refreeze, :evaporation_condensation,
         :shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal,
         :albedo_broadband, :blowing_snow, :temperature_air, :precipitation, :rain,
-        :heat_flux_ground, :melt_ice, :ice_flux))
+        :heat_flux_ground, :melt_ice, :ice_flux, :evaporation_condensation_ground))
     debris = mp.lower_boundary === :debris
     mean_layers = (:shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent,
         :heat_flux_basal, :albedo_broadband, :temperature_air, :heat_flux_ground)
@@ -116,6 +120,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         sums[:blowing_snow] += flux.mass_blowing_snow
         sums[:melt_ice] += flux.melt_ice
         sums[:ice_flux] += flux.mass_added / mp.density_ice
+        sums[:evaporation_condensation_ground] += flux.evaporation_condensation_ground
         sums[:temperature_air] += cfs.temperature_air
         sums[:precipitation] += cfs.precipitation
         max_percolation = max(max_percolation, flux.percolation_depth)
