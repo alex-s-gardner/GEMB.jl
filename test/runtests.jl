@@ -124,6 +124,9 @@ include("cfm_snow_configuration.jl")
     @testset "Ground lower boundary" begin
         include("test_ground.jl")
     end
+    @testset "Debris lower boundary" begin
+        include("test_debris.jl")
+    end
     @testset "Prescribed lower boundary" begin
         include("test_prescribed.jl")
     end
