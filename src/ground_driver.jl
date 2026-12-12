@@ -10,12 +10,18 @@ const GROUND_MONOLEVEL_LAYERS = (:melt, :runoff, :refreeze, :evaporation_condens
     :soil_temperature_005, :soil_temperature_010, :soil_temperature_020,
     :soil_temperature_050, :soil_temperature_100)
 const GROUND_PROFILE_LAYERS = (RESTART_LAYERS..., :material)
+# Monolevel layers a `lower_boundary = :debris` run adds: the melt of the ice below the debris
+# [kg m-2] and the ice that replaces it from below [m of ice], both interval sums.
+const DEBRIS_MONOLEVEL_LAYERS = (:melt_ice, :ice_flux)
+
+_ground_monolevel_layers(mp::ModelParameters) = mp.lower_boundary === :debris ?
+    (GROUND_MONOLEVEL_LAYERS..., DEBRIS_MONOLEVEL_LAYERS...) : GROUND_MONOLEVEL_LAYERS
 
 """
     _gemb_ground(profile, climate_forcing, mp, model_parameters; verbose, thermal_workspace,
                  column_workspace) -> DimStack
 
-[`gemb`](@ref) for `lower_boundary = :ground`, stepping [`gemb_core_ground`](@ref).
+[`gemb`](@ref) for `lower_boundary = :ground` and `:debris`, stepping [`gemb_core_ground`](@ref).
 
 The profile layers have the layout of `ground_column.jl`: snow cells, ground cells, empty slots,
 with `material` saying which is which. Output layers:
@@ -27,7 +33,11 @@ with `material` saying which is which. Output layers:
 - `snow_depth` [m] and `snow_water_equivalent` [kg m-2], instantaneous, of the snow alone;
 - `soil_temperature_005` … `soil_temperature_100` [K], instantaneous, at 0.05, 0.1, 0.2, 0.5 and
   1.0 m below the ground surface ([`ground_soil_temperature`](@ref));
-- the profile layers, `ground_snow_cells_max + ng` rows.
+- the profile layers, `ground_snow_cells_max + ng` rows;
+- under `lower_boundary = :debris`, `melt_ice` [kg m-2], the melt of the ice below the debris
+  (also counted in `melt` and `runoff`), and `ice_flux` [m of ice], the ice that replaces it from
+  below, both interval sums. The debris and the resolved ice keep their thickness, so the
+  column's surface height changes by the snow depth change less the cumulative `ice_flux`.
 
 `evaporation_condensation` is the vapor exchanged with the snow and the ground together; the
 whole-run mass budget, checked under `verbose`, counts only the part exchanged with the snow,
@@ -39,7 +49,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
 
     haskey(profile, :material) || error("gemb: lower_boundary = :ground needs a profile with a " *
         "`material` layer; build it with `initialize_profile(mp, cf)` under that setting")
-    g = ground_column(mp, ground_grid(mp.ground_depth))
+    g = column_below_snow(mp)
     full = NamedTuple(l => Vector{Float64}(parent(profile[l])) for l in GROUND_PROFILE_LAYERS)
     length(full.dz) == ground_snow_slots(mp) + length(g.dz) || error("gemb: the profile has " *
         "$(length(full.dz)) rows; a ground column of these parameters has " *
@@ -58,7 +68,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
     ti_dim = Ti(out_time; metadata=cf_time_attributes())
     z_dim = Z(1:N; metadata=cf_layer_index_attributes())
     layers = merge(
-        NamedTuple(k => DimArray(fill(NaN, n_out), (ti_dim,)) for k in GROUND_MONOLEVEL_LAYERS),
+        NamedTuple(k => DimArray(fill(NaN, n_out), (ti_dim,)) for k in _ground_monolevel_layers(mp)),
         NamedTuple(k => DimArray(fill(NaN, N, n_out), (z_dim, ti_dim))
                    for k in GROUND_PROFILE_LAYERS))
     output = DimStack(layers; layermetadata=cf_layermetadata(layers),
@@ -66,7 +76,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
             Dict{String,Any}("dataset" => climate_forcing.dataset,
                 "latitude" => climate_forcing.latitude, "longitude" => climate_forcing.longitude,
                 "elevation" => climate_forcing.elevation,
-                "lower_boundary" => "ground", "density_ice" => mp.density_ice),
+                "lower_boundary" => String(mp.lower_boundary), "density_ice" => mp.density_ice),
             _profile_provenance(profile)))
 
     cf = climate_forcing
@@ -78,7 +88,8 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
     sums = Dict(k => 0.0 for k in (:melt, :runoff, :refreeze, :evaporation_condensation,
         :shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal,
         :albedo_broadband, :blowing_snow, :temperature_air, :precipitation, :rain,
-        :heat_flux_ground))
+        :heat_flux_ground, :melt_ice, :ice_flux))
+    debris = mp.lower_boundary === :debris
     mean_layers = (:shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent,
         :heat_flux_basal, :albedo_broadband, :temperature_air, :heat_flux_ground)
     max_percolation = 0.0
@@ -103,17 +114,21 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         end
         sums[:longwave_net] += cfs.longwave_downward - flux.longwave_upward
         sums[:blowing_snow] += flux.mass_blowing_snow
+        sums[:melt_ice] += flux.melt_ice
+        sums[:ice_flux] += flux.mass_added / mp.density_ice
         sums[:temperature_air] += cfs.temperature_air
         sums[:precipitation] += cfs.precipitation
         max_percolation = max(max_percolation, flux.percolation_depth)
         count += 1
         run_in += cfs.precipitation + (flux.evaporation_condensation -
-                  flux.evaporation_condensation_ground) + flux.mass_blowing_snow - flux.runoff
+                  flux.evaporation_condensation_ground) + flux.mass_blowing_snow - flux.runoff +
+                  flux.mass_added
 
         if times[i] in output_times
             oi += 1
             for k in keys(sums)
-                parent(output[k])[oi] = k in mean_layers ? sums[k] / count : sums[k]
+                (debris || !(k in DEBRIS_MONOLEVEL_LAYERS)) &&
+                    (parent(output[k])[oi] = k in mean_layers ? sums[k] / count : sums[k])
                 sums[k] = 0.0
             end
             parent(output[:percolation_depth])[oi] = max_percolation
@@ -149,14 +164,15 @@ end
 """
     ground_mean_temperature(profile) -> T [K]
 
-Thickness-weighted mean temperature of the ground cells of a `lower_boundary = :ground`
-profile, the quantity [`gemb_spinup_ground`](@ref) converges.
+Thickness-weighted mean temperature of the cells below the snow of a `lower_boundary = :ground`
+or `:debris` profile (soil, or debris and ice), the quantity [`gemb_spinup_ground`](@ref)
+converges.
 """
 function ground_mean_temperature(profile::DimStack)
     mat = parent(profile[:material]); dz = parent(profile[:dz]); T = parent(profile[:temperature])
     s = 0.0; z = 0.0
     for i in eachindex(mat)
-        mat[i] == MATERIAL_GROUND || continue
+        mat[i] in (MATERIAL_GROUND, MATERIAL_DEBRIS, MATERIAL_ICE) || continue
         s += T[i] * dz[i]; z += dz[i]
     end
     return s / z
@@ -168,7 +184,7 @@ end
 `profile` with its snow removed and the ground unchanged: every snow slot empty.
 """
 function _remove_snow(profile::DimStack, mp::ModelParameters)
-    g = ground_column(mp, ground_grid(mp.ground_depth))
+    g = column_below_snow(mp)
     full = NamedTuple(l => Vector{Float64}(parent(profile[l])) for l in GROUND_PROFILE_LAYERS)
     _, Tg, Wg = _ground_state_split(full, g)
     col = _ground_state_vectors(mp, g, Float64[], Float64[], Float64[], Float64[], Float64[],

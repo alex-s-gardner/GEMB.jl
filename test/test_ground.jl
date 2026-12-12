@@ -30,7 +30,7 @@ _still_air_step(dt, T_air) = ClimateForcingStep(dt=dt, temperature_air=T_air, pr
 function _ground_conduction_step!(H, mp, g, T_bottom, cfs; sw=0.0)
     ng = length(g.dz)
     liquid = [GEMB.ground_state(mp, g.C_solid[j], g.water_total[j], H[j])[2] for j in 1:ng]
-    K = [GEMB.ground_conductivity(g, liquid[j], g.water_total[j]) for j in 1:ng]
+    K = [GEMB.ground_conductivity(g, j, liquid[j], g.water_total[j]) for j in 1:ng]
     gn = GEMB._GroundNodes(copy(g.C_solid), copy(g.water_total), H, K, g.dz, T_bottom)
     tab = GEMB._stability_table!(ThermalWorkspace(), 10.0, 2.0, 0.01, 0.001)
     sfc = GEMB._ThermalSurface(1.2, 0.0, false, 0.0, 0.0, tab)
@@ -51,10 +51,10 @@ end
     ksat_u = 3.0^0.55 * 0.57^0.45
     ksat_f = 3.0^0.55 * 2.22^0.45
     kdry = (0.135 * 0.55 * 2700 + 64.7) / (2700 - 0.947 * 0.55 * 2700)
-    @test g.conductivity_dry ≈ kdry
-    @test GEMB.ground_conductivity(g, W, W) ≈ (log10(Sr) + 1) * (ksat_u - kdry) + kdry
-    @test GEMB.ground_conductivity(g, 0.0, W) ≈ Sr * (ksat_f - kdry) + kdry
-    @test GEMB.ground_conductivity(g, 0.0, W) > GEMB.ground_conductivity(g, W, W)
+    @test g.conductivity_dry[1] ≈ kdry
+    @test GEMB.ground_conductivity(g, 1, W, W) ≈ (log10(Sr) + 1) * (ksat_u - kdry) + kdry
+    @test GEMB.ground_conductivity(g, 1, 0.0, W) ≈ Sr * (ksat_f - kdry) + kdry
+    @test GEMB.ground_conductivity(g, 1, 0.0, W) > GEMB.ground_conductivity(g, 1, W, W)
     # Enthalpy and its inverse on all three branches, and the plateau width.
     Cs = g.C_solid[1]
     for (T, l) in ((250.0, 0.0), (270.0, 0.0), (CtoK, 0.0), (CtoK, 0.4W), (CtoK, W), (280.0, W))
@@ -91,7 +91,7 @@ end
         dzc = 0.01
         g0 = GEMB.ground_column(mp, [dzc])
         W0 = g0.water_total[1]
-        k = GEMB.ground_conductivity(g0, W0, W0)
+        k = GEMB.ground_conductivity(g0, 1, W0, W0)
         Cv = (g0.C_solid[1] + W0 * HEAT_CAPACITY_WATER) / dzc
         d = sqrt(2k / (Cv * ω))
         n = ceil(Int, 10d / dzc)
@@ -138,7 +138,7 @@ end
     n = 100
     g = GEMB.ground_column(mp, vcat(fill(dzc, n), 1e-4))
     W = g.water_total[1]
-    kf = GEMB.ground_conductivity(g, 0.0, W)
+    kf = GEMB.ground_conductivity(g, 1, 0.0, W)
     Cf = (g.C_solid[1] + W * mp.heat_capacity_ice) / dzc
     St = Cf * ΔT / (W / dzc * LF)
     f(λ) = λ * exp(λ^2) * _erf_simpson(λ) - St / sqrt(pi)
@@ -375,7 +375,7 @@ end
                 (R[j] += dz[i, j] / GEMB.thermal_conductivity(Tp[i, j], ρ[i, j], mp))
         end
         i = findfirst(==(MATERIAL_GROUND), mat[:, j])
-        k1 = GEMB.ground_conductivity(g, W[i, j], g.water_total[1])
+        k1 = GEMB.ground_conductivity(g, 1, W[i, j], g.water_total[1])
         Tb[j] = Tp[i, j] + Gg[j] * g.dz[1] / (2k1) - CtoK
     end
     Tg0 = parent(sp[:temperature])[parent(sp[:material]) .== MATERIAL_GROUND]

@@ -147,6 +147,64 @@ function _snow_after_thermal!(cols::NamedTuple, EC::Float64, EC_liquid::Float64,
 end
 
 """
+    _add_energy_below_snow!(H_ground, temperature_ground, water_ground, g, mp, E)
+
+Add the energy `E` [J m-2] the snow passes to the column below it (see
+[`_snow_after_thermal!`](@ref)) to the debris and ice of `g`, from the top down: each cell above
+the bottom one takes energy until its pore water, or its ice, is all liquid at 273.15 K, and the
+cell below takes the rest. Energy left when every cell is full goes to the top cell.
+
+The snow passes this energy on when it melts, so the debris below it is at 273.15 K, and in a
+layer a few centimetres thick conduction carries heat to the ice within minutes: added to the
+top cell alone it would heat a thin debris cell far above the melting point in one step.
+"""
+function _add_energy_below_snow!(H_ground::Vector{Float64}, temperature_ground::Vector{Float64},
+    water_ground::Vector{Float64}, g::GroundColumn, mp::ModelParameters, E::Float64)
+    for j in 1:length(g.dz)-1
+        E > 0.0 || break
+        H_hi = last(_ground_plateau(mp, g.C_solid[j], g.water_total[j]))
+        take = clamp(H_hi - H_ground[j], 0.0, E)
+        H_ground[j] += take
+        E -= take
+        temperature_ground[j], water_ground[j] = ground_state(mp, g.C_solid[j],
+            g.water_total[j], H_ground[j])
+    end
+    if E > 0.0
+        H_ground[1] += E
+        temperature_ground[1], water_ground[1] = ground_state(mp, g.C_solid[1],
+            g.water_total[1], H_ground[1])
+    end
+    return nothing
+end
+
+"""
+    _drain_ice_melt!(H_ground, temperature_ground, water_ground, g, mp)
+        -> (melt_ice, mass_added, E_added)
+
+Remove the melt water of every ice cell of `g` above the bottom one, which holds no melt since it
+is at its fixed temperature: the liquid `L` [kg m-2] of a cell on its melting plateau leaves as
+melt, at the enthalpy of water at 273.15 K, and the same mass of ice at 273.15 K replaces it from
+below, so the cell keeps its ice and returns to the bottom of its plateau. The ice surface thus
+stays at the base of the debris, as the fixed window of a glacier column does with
+[`trim_bottom!`](@ref). Returns the melt, the replacing mass (equal to it) and the enthalpy
+[J m-2] that mass brings, `mass_added · specific_enthalpy(mp, 273.15)`.
+"""
+function _drain_ice_melt!(H_ground::Vector{Float64}, temperature_ground::Vector{Float64},
+    water_ground::Vector{Float64}, g::GroundColumn, mp::ModelParameters)
+    melt_ice = 0.0
+    for j in 1:length(g.dz)-1
+        g.material[j] == MATERIAL_ICE || continue
+        L = water_ground[j]
+        L > 0.0 || continue
+        melt_ice += L
+        H_ground[j] = first(_ground_plateau(mp, g.C_solid[j], g.water_total[j]))
+        temperature_ground[j] = CtoK
+        water_ground[j] = 0.0
+    end
+    return melt_ice, melt_ice, melt_ice * specific_enthalpy(mp, CtoK)
+end
+
+"""
     gemb_core_ground(snow, temperature_ground, water_ground, g, cfs, mp, verbose;
                      thermal_workspace=ThermalWorkspace(), column_workspace=ColumnWorkspace())
         -> (snow, temperature_ground, water_ground, flux)
@@ -179,10 +237,15 @@ The sequence is [`gemb_core`](@ref)'s, applied to the snow, with the ground in t
 8. the snow's thickness bands ([`manage_layer_thickness`](@ref) with a ceiling of
    `mp.ground_snow_cells_max` cells and no fixed-temperature bottom) and densification.
 
-The ground cells are never merged, split, densified or melted: their thickness, solids and pore
-water are fixed, and only their enthalpy changes, the pore water freezing and thawing at 273.15 K
-on the plateau of [`ground_state`](@ref). The deepest ground cell is the Dirichlet reservoir at
-its initial temperature. There is no basal mass flux and no horizontal strain.
+The ground cells are never merged, split or densified: their thickness, solids and pore water
+are fixed, and only their enthalpy changes, the pore water freezing and thawing at 273.15 K on
+the plateau of [`ground_state`](@ref). The deepest ground cell is the Dirichlet reservoir at its
+initial temperature. There is no horizontal strain.
+
+Under `lower_boundary = :debris` the glacier ice below the debris melts: after the thermal solve,
+[`_drain_ice_melt!`](@ref) removes the liquid in every ice cell as melt and runoff and replaces
+it from below with ice at 273.15 K, reported as `mass_added` [kg m-2] and `melt_ice`. Under
+`:ground` both are zero.
 
 With `verbose` the step's mass and energy budgets are checked as in `gemb_core`.
 """
@@ -248,7 +311,7 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
     # 4. Thermal solve
     Cs = copy(g.C_solid)
     Wn = copy(g.water_total)
-    K = [ground_conductivity(g, water_ground[j], g.water_total[j]) for j in 1:ng]
+    K = [ground_conductivity(g, j, water_ground[j], g.water_total[j]) for j in 1:ng]
     if lumped
         S = dz[1] * density[1] + water[1]
         Wn[1] += S
@@ -312,12 +375,18 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         _snow_after_thermal!(cols, EC, EC_liquid, cfs, mp, verbose, column_workspace,
             melt, runoff, refreeze)
     (; temperature, dz, density, water) = snow_new
-    if E_ground_added != 0.0
+    if E_ground_added > 0.0 && mp.lower_boundary === :debris
+        _add_energy_below_snow!(H_ground, temperature_ground, water_ground, g, mp,
+            E_ground_added)
+    elseif E_ground_added != 0.0
         H_ground[1] = ground_enthalpy(mp, g.C_solid[1], g.water_total[1], temperature_ground[1],
             water_ground[1]) + E_ground_added
         temperature_ground[1], water_ground[1] = ground_state(mp, g.C_solid[1],
             g.water_total[1], H_ground[1])
     end
+    melt_ice, mass_added, E_added = _drain_ice_melt!(H_ground, temperature_ground,
+        water_ground, g, mp)
+    melt += melt_ice; runoff += melt_ice
 
     temperature_ground[ng] == T_bottom || error("gemb_core_ground: the bottom ground cell's " *
         "temperature changed: $(T_bottom) K to $(temperature_ground[ng]) K")
@@ -327,7 +396,7 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
     if verbose
         M_final = column_mass(snow_new)
         M_delta = M_final - M_initial + runoff - cfs.precipitation - (EC - EC_ground) -
-                  mass_blowing_snow
+                  mass_blowing_snow - mass_added
         abs(M_delta) > M_TOLERANCE && error("gemb_core_ground: mass not conserved: " *
                                             "M_delta = $(M_delta)")
         H_g = sum(ground_enthalpy(mp, g.C_solid[j], g.water_total[j], temperature_ground[j],
@@ -335,7 +404,7 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         E_final = column_enthalpy(mp, dz .* density, temperature, water) + H_g
         E_supplied = (sw_net + cfs.longwave_downward - longwave_upward + heat_flux_sensible +
                       heat_flux_latent + heat_flux_basal) * cfs.dt + precipitation_enthalpy(mp, cfs, rain) +
-                     E_vapor + E_blowing_snow - runoff * h_water
+                     E_vapor + E_blowing_snow - runoff * h_water + E_added
         E_delta = (E_final - E_initial) - E_supplied
         abs(E_delta) > energy_tolerance(E_initial) && error("gemb_core_ground: energy not " *
             "conserved: E_delta = $(E_delta) J m-2")
@@ -355,6 +424,8 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         rain=rain,
         melt=melt,
         melt_surface=melt_surface,
+        melt_ice=melt_ice,
+        mass_added=mass_added,
         runoff=runoff,
         refreeze=refreeze,
         mass_blowing_snow=mass_blowing_snow,

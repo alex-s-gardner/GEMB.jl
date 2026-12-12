@@ -28,7 +28,7 @@ frozen where that temperature is below 273.15 K. The profile carries the `RESTAR
 """
 function initialize_profile_ground(mp::ModelParameters)
     validate_parameters(mp)
-    g = ground_column(mp, ground_grid(mp.ground_depth))
+    g = column_below_snow(mp)
     ng = length(g.dz)
     T0 = mp.ground_temperature_deep
     liquid = T0 >= CtoK ? g.water_total : zeros(ng)
@@ -70,14 +70,14 @@ function _ground_state_vectors(mp::ModelParameters, g::GroundColumn, temperature
         out.impurity_effective_retained[i] = impurity_effective_retained[i]
         out.material[i] = MATERIAL_SNOW
     end
-    solids = (1 - g.porosity) * mp.ground_solid_density
     for j in 1:ng
         i = ns + j
         out.temperature[i] = temperature_ground[j]
         out.dz[i] = g.dz[j]
-        out.density[i] = solids + (g.water_total[j] - water_ground[j]) / g.dz[j]
+        out.density[i] = (1 - g.porosity[j]) * g.density_solid[j] +
+                         (g.water_total[j] - water_ground[j]) / g.dz[j]
         out.water[i] = water_ground[j]
-        out.material[i] = MATERIAL_GROUND
+        out.material[i] = g.material[j]
     end
     return out
 end
@@ -99,7 +99,8 @@ function _ground_state_split(state, g::GroundColumn)
     length(mat) >= ns + ng || error("ground column: $(length(mat)) rows cannot hold $(ns) snow " *
                                     "and $(ng) ground cells")
     for j in 1:ng
-        mat[ns+j] == MATERIAL_GROUND || error("ground column: row $(ns + j) is not ground")
+        mat[ns+j] == g.material[j] || error("ground column: row $(ns + j) is material " *
+            "$(mat[ns+j]), the column's cell $(j) is $(g.material[j])")
         state.dz[ns+j] == g.dz[j] || error("ground column: ground cell $(j) thickness " *
             "$(state.dz[ns+j]) m differs from the ground grid's $(g.dz[j]) m")
     end
