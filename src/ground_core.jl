@@ -318,7 +318,8 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         H_ground[1] += dz[1] * density[1] * specific_enthalpy(mp, temperature[1]) +
                        water[1] * h_water
     end
-    gn = _GroundNodes(Cs, Wn, H_ground, K, g.dz, T_bottom)
+    gn = _GroundNodes(Cs, Wn, H_ground, K, g.dz, T_bottom,
+        something(findfirst(==(MATERIAL_ICE), g.material), 0))
 
     density_air = air_density(cfs.pressure_air, cfs.temperature_air)
     z0 = ns > 0 ? surface_roughness(mp, density[1], water[1]) : mp.ground_roughness

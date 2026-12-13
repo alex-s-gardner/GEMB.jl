@@ -84,6 +84,9 @@ freezable water `W` [kg m-2] (the pore water, plus the snow lumped into the top 
 [`gemb_core_ground`](@ref)), the enthalpy `H` [J m-2] (advanced in place), the conductivity `K`
 [W m-1 K-1] and the thickness `dz` [m]. The last node is the Dirichlet reservoir at `T_bottom`.
 """
+# `surface_node` is the ground cell whose node lies at its upper face rather than its center, or
+# 0 for none: the top ice cell under debris, whose melting point is reached at the debris–ice
+# interface.
 struct _GroundNodes
     Cs::Vector{Float64}
     W::Vector{Float64}
@@ -91,7 +94,9 @@ struct _GroundNodes
     K::Vector{Float64}
     dz::Vector{Float64}
     T_bottom::Float64
+    surface_node::Int
 end
+_GroundNodes(Cs, W, H, K, dz, T_bottom) = _GroundNodes(Cs, W, H, K, dz, T_bottom, 0)
 
 # Temperature of cell `i` of the combined column from its enthalpy `H`: snow cells `1:ns` through
 # GEMB's dry and wet-cell maps, ground nodes through `ground_state`.
@@ -199,8 +204,13 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
     end
 
     G = Vector{Float64}(undef, m - 1)   # face conductance [W m-2 K-1]
+    i_surface = gn.surface_node == 0 ? 0 : ns + gn.surface_node
     for i in 1:m-1
-        G[i] = 1.0 / (dzc[i+1] / (2 * K[i+1]) + dzc[i] / (2 * K[i]))
+        # Node-to-face distances: half a cell, but none above the node of `i_surface` and the
+        # whole cell below it.
+        up = (i == i_surface ? dzc[i] : dzc[i] / 2) / K[i]
+        dn = i + 1 == i_surface ? 0.0 : dzc[i+1] / (2 * K[i+1])
+        G[i] = 1.0 / (up + dn)
     end
 
     # Stability: diffusion over cells 1 … m-1, and the surface relaxation bound.

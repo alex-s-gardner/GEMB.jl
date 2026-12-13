@@ -38,8 +38,8 @@ end
 
 # Constant shortwave absorbed in the top debris cell, no exchange with the air: at steady state
 # the whole flux conducts through the debris and melts the ice below at F / LF, and the debris
-# carries the linear profile T(z) = 273.15 + F·(h − z)/k, offset by the conduction across the
-# upper half of the top ice cell to its melting node.
+# carries the linear profile T(z) = 273.15 + F·(h − z)/k down to the melting node at the
+# debris–ice interface.
 @testset "debris: steady conduction melts ice at the analytic rate" begin
     dt = 3600.0
     h = 0.2; k = 1.0; F = 50.0
@@ -58,7 +58,7 @@ end
     melt_last = 0.0
     for step in 1:24*20
         K = [GEMB.ground_conductivity(g, j, L[j], g.water_total[j]) for j in 1:ng]
-        gn = GEMB._GroundNodes(copy(g.C_solid), copy(g.water_total), H, K, g.dz, CtoK)
+        gn = GEMB._GroundNodes(copy(g.C_solid), copy(g.water_total), H, K, g.dz, CtoK, nd + 1)
         swf = zeros(ng); swf[1] = F
         GEMB._thermal_solve_ground!(Float64[], Float64[], Float64[], Float64[], gn, swf, sfc,
             0.0, false, 1.0, cfs, mp)
@@ -71,8 +71,7 @@ end
     end
     @test melt_last ≈ F * dt / LF rtol = 0.01
     z = cumsum(g.dz[1:nd]) .- g.dz[1:nd] ./ 2
-    ΔT_ice = F * g.dz[nd+1] / (2 * GEMB.GROUND_CONDUCTIVITY_ICE)
-    @test T[1:nd] ≈ CtoK .+ ΔT_ice .+ F .* (h .- z) ./ k rtol = 1e-5
+    @test T[1:nd] ≈ CtoK .+ F .* (h .- z) ./ k rtol = 1e-5
     @test all(==(CtoK), T[nd+1:ng])
 end
 

@@ -118,14 +118,14 @@ end
 
 # Thickness bounds of the debris cells [m]: the top `DEBRIS_TOP_DEPTH` of the layer is resolved at
 # `DEBRIS_DZ_TOP`, where the diurnal temperature wave is steepest, and the rest at `DEBRIS_DZ_DEEP`.
-# The ice below starts with a `DEBRIS_ICE_DZ_TOP` cell, whose node is where ice melts, and grows
-# by `DEBRIS_ICE_DZ_GROWTH` per cell to the column bottom. Half that top cell lies between the
-# debris and the melt node, a thermal resistance of `DEBRIS_ICE_DZ_TOP / (2·2.22)` m2 K W-1, that of
-# 2 mm of debris of conductivity 1; a thinner cell would shorten the explicit sub-step.
+# The ice below starts with a `DEBRIS_ICE_DZ_TOP` cell and grows by `DEBRIS_ICE_DZ_GROWTH` per cell
+# to the column bottom. The top ice cell's node is at its upper face, the debris–ice interface,
+# where ice melts (see `_GroundNodes`), so the cell's thickness adds no resistance between the
+# debris and the melt and can be as thick as the explicit sub-step favors.
 const DEBRIS_DZ_TOP = 0.02
 const DEBRIS_TOP_DEPTH = 0.1
 const DEBRIS_DZ_DEEP = 0.1
-const DEBRIS_ICE_DZ_TOP = 0.01
+const DEBRIS_ICE_DZ_TOP = 0.05
 const DEBRIS_ICE_DZ_GROWTH = 1.5
 
 # `n` equal cells filling `depth`, each at most `dz_max` thick.
