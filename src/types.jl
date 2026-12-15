@@ -827,12 +827,12 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # Debris thickness [m].
     debris_thickness::Float64 = 0.1
     # Debris porosity [m3 m-3] and volumetric pore water, liquid plus ice [m3 m-3], held fixed.
-    # 0.3 is the median porosity of the DebDaB debris-property compilation (Groeneveld et al.,
-    # 2025, Earth Syst. Sci. Data 17).
+    # 0.3 is the porosity most studies use; measured values are mostly 0.2-0.45 in the DebDaB
+    # debris-property compilation (Fontrodona-Bach et al., 2025, Earth Syst. Sci. Data 17, 4213).
     debris_porosity::Float64 = 0.3
     debris_water::Float64 = 0.05
     # Bulk conductivity of the debris [W m-1 K-1], held fixed: the effective conductivity that
-    # temperature profiles in debris give, whose median in DebDaB is near 1.0. Density [kg m-3]
+    # temperature profiles in debris give, whose median over the 179 entries of DebDaB is 0.98. Density [kg m-3]
     # and specific heat capacity [J kg-1 K-1] of the debris rock: those of granite and gneiss.
     debris_conductivity::Float64 = 1.0
     debris_solid_density::Float64 = 2700.0
