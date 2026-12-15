@@ -1,6 +1,6 @@
-# Thermal solve of a `lower_boundary = :ground` column: `ns` snow cells (possibly none) over the
-# fixed soil column, solved together as one column whose bottom (the deepest ground cell) is the
-# Dirichlet reservoir.
+# The explicit thermal solve of every lower boundary: `ns` snow cells (possibly none) over a list
+# of nodes below them (soil, debris and ice, or a single reservoir node), solved together as one
+# column whose bottom node is the Dirichlet reservoir.
 
 """
     _ground_turbulent_heat_flux(T1, sfc, cfs, β)
@@ -174,7 +174,6 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     # before it is read, and entries past m are not read.
     ws = _resize_workspace!(workspace, m)
     M = ws.M; M_inv = ws.M_inv; W = ws.W; H = ws.H; K = ws.K; dzc = ws.dz; Cmin = ws.C_min
-    T = ws.T                            # surface-cell temperature lives in T[1]
     # Ground nodes carry no snow mass: their `M`, `M_inv` and `W` entries are zero.
     for i in ns+1:m
         M[i] = 0.0; M_inv[i] = 0.0; W[i] = 0.0
@@ -183,7 +182,7 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     h_scale = enthalpy_temperature_scale(mp)
 
     if ns > 0
-        K_snow = something(K_snow, thermal_conductivity(temperature, density, mp))
+        K_snow = K_snow === nothing ? thermal_conductivity(temperature, density, mp) : K_snow
         for i in 1:ns
             M[i] = density[i] * dz[i]
             M_inv[i] = 1.0 / (M[i] * h_scale)
@@ -192,7 +191,6 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
             K[i] = K_snow[i]
             dzc[i] = dz[i]
             Cmin[i] = density[i] * heat_capacity(mp, temperature[i]) * dz[i]
-            T[i] = temperature[i]
         end
     end
     for j in 1:ng
@@ -204,12 +202,12 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
         # enters no stability bound.
         Tj = j == ng ? gn.T_bottom : ground_state(mp, gn.Cs[j], gn.W[j], gn.H[j])[1]
         Cmin[i] = gn.Cs[j] + gn.W[j] * heat_capacity(mp, min(Tj, CtoK))
-        T[i] = Tj
+        ns == 0 && j == 1 && (T1 = Tj)
     end
     T_bottom = gn.T_bottom
     # A wet surface snow cell is held at its solve temperature from the first sub-step.
-    if ns > 0 && W[1] > 0.0
-        T[1] = _wet_cell_temperature(mp, H[1], M[1], W[1])
+    if ns > 0
+        T1 = W[1] > 0.0 ? _wet_cell_temperature(mp, H[1], M[1], W[1]) : temperature[1]
     end
 
     R = ws.R                            # face resistance [m2 K W-1], faces 1 … m-1
@@ -236,12 +234,12 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
         G_prev = G[i]
     end
     Λ0 = if ns > 0
-        _surface_energy_balance_and_slope(T[1], emissivity, sfc, cfs)[6]
+        _surface_energy_balance_and_slope(T1, emissivity, sfc, cfs)[6]
     else
-        r = _ground_surface_fluxes_and_slopes(T[1], emissivity, sfc, cfs, β)
+        r = _ground_surface_fluxes_and_slopes(T1, emissivity, sfc, cfs, β)
         r[5] + r[6] + r[7]
     end
-    C1_0 = ns > 0 ? (M[1] + W[1]) * heat_capacity(mp, T[1]) : Cmin[ns+1]
+    C1_0 = ns > 0 ? (M[1] + W[1]) * heat_capacity(mp, T1) : Cmin[ns+1]
     max_safe_dt = min(max_safe_dt, THERMAL_SURFACE_STEP_FRACTION * C1_0 / (G[1] + abs(Λ0)))
     dt = _find_dt_divisor(max_safe_dt * mp.thermal_explicit_safety_factor, mp.dt_divisors)
     n_steps = round(Int, cfs.dt / dt)
@@ -261,14 +259,13 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
 
     lw_cum = 0.0; shf_cum = 0.0; lhf_cum = 0.0; basal_cum = 0.0; ground_cum = 0.0
     EC_cum = 0.0; EC_liquid_cum = 0.0
-    T_pre = ws.T_pre
 
     sw_total = verbose ? sum(shortwave_flux) * dt : 0.0
     for _ in 1:n_steps
         if verbose
             E_initial = sum(view(H, 1:m))
         end
-        T1_0 = T[1]
+        T1_0 = T1
         if ns > 0
             liquid = _surface_liquid(mp, H[1], M[1], W[1]) + EC_liquid_cum > 0.0
             lw_up, shf, lhf, latent_heat, _, dlw, dshf, dlhf =
@@ -331,9 +328,9 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
             H[m-1] += F_basal - F_prev
         end
 
-        T[1] = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
+        T1 = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
         if emissivity_melt_switch
-            emissivity = T[1] < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
+            emissivity = T1 < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
                          mp.emissivity_grain_radius_large
         end
         if verbose

@@ -162,14 +162,16 @@ end
     _thermal_solve!(::ExplicitThermal, temperature, dz, density, K, shortwave_flux, water_surface, grain_radius, sfc, cfs, mp, verbose)
 
 Advance the column temperature over one forcing timestep with the explicit finite-volume
-scheme, sub-stepped to the Von Neumann stability limit (see [`_max_safe_dt`](@ref)).
+scheme of [`_thermal_solve_ground!`](@ref), the solver every lower boundary shares: cells
+`1 … m-1` are its snow cells and cell `m` its reservoir node.
 
 `temperature` is updated in place. Returns the forcing-step averages
 `(longwave_upward, heat_flux_sensible, heat_flux_latent, heat_flux_basal,
 evaporation_condensation, evaporation_condensation_liquid)`; the first four are W m-2, the last
 two kg m-2 accumulated over the step.
 
-`water_surface` and `grain_radius` are carried for the verbose diagnostic only. `water` holds
+`water_surface` and `grain_radius` are unread; they are in the signature that
+[`ImplicitThermal`](@ref) shares. `water` holds
 each cell's pore water; a wet cell's temperature during the sub-steps comes from
 [`_wet_cell_temperature`](@ref), which holds it at the melting point while its water freezes.
 
@@ -195,9 +197,7 @@ function _thermal_solve!(solver::ExplicitThermal,
     n = m - 1
     T_bottom = temperature[m]
     ws = _solver_workspace(solver, workspace)
-    Cs_r, W_r, H_r, K_r, dz_r = ws.reservoir
-    Cs_r[1] = 0.0; W_r[1] = 0.0; H_r[1] = 0.0; K_r[1] = K[m]; dz_r[1] = dz[m]
-    reservoir = _GroundNodes(Cs_r, W_r, H_r, K_r, dz_r, T_bottom, 0)
+    reservoir = _reservoir_nodes!(ws, K[m], dz[m], T_bottom)
     refrozen = view(workspace.refrozen, 1:m)
     lw, shf, lhf, basal, EC, EC_liquid, _, _ = _thermal_solve_ground!(view(temperature, 1:n),
         view(dz, 1:n), view(density, 1:n), view(water, 1:n), reservoir, view(shortwave_flux, 1:m), sfc,

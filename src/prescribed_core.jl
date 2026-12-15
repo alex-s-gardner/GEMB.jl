@@ -30,7 +30,7 @@ function _thermal_solve_prescribed!(temperature::Vector{Float64}, dz::Vector{Flo
     ns >= 1 || throw(ArgumentError("_thermal_solve_prescribed! needs at least one snow cell"))
     length(shortwave_flux) == ns + 1 || throw(DimensionMismatch(
         "shortwave_flux has $(length(shortwave_flux)) entries, the snow $(ns) cells plus the base"))
-    reservoir = _GroundNodes([0.0], [0.0], [0.0], [1.0], [0.0], T_base, 0)
+    reservoir = _reservoir_nodes!(workspace, 1.0, 0.0, T_base)
     sw = vcat(view(shortwave_flux, 1:ns), 0.0)
     lw, shf, lhf, basal, EC, EC_liquid, _, refrozen = _thermal_solve_ground!(temperature, dz,
         density, water, reservoir, sw, sfc, emissivity, emissivity_melt_switch, 1.0, cfs, mp;

@@ -118,7 +118,7 @@ end
 """
     _ExplicitWorkspace()
 
-Scratch buffers for `_thermal_solve!(::ExplicitThermal, ...)`. Named for the quantities in that
+Scratch buffers for the explicit thermal solver, `_thermal_solve_ground!`, on every lower boundary. Named for the quantities in that
 scheme's algebra; see the solver for what each holds.
 
 Empty on construction and grown to the column by [`_resize_workspace!`](@ref) on first use.
@@ -133,16 +133,26 @@ struct _ExplicitWorkspace
     K::Vector{Float64}       # cell conductivity [W m-1 K-1]
     dz::Vector{Float64}      # cell thickness [m]
     C_min::Vector{Float64}   # sensible heat capacity for the stability bound [J m-2 K-1]
-    T::Vector{Float64}       # cell temperature [K]
-    T_pre::Vector{Float64}   # start-of-sub-step temperature [K]
     R::Vector{Float64}       # face resistance [m2 K W-1]
     G::Vector{Float64}       # face conductance [W m-2 K-1]
-    # The one-node reservoir of a glacier column (`Cs`, `W`, `H`, `K`, `dz`), refilled each call.
+    # A one-node reservoir (`Cs`, `W`, `H`, `K`, `dz`), refilled each call by `_reservoir_nodes!`.
     reservoir::NTuple{5,Vector{Float64}}
 end
 
+"""
+    _reservoir_nodes!(ws::_ExplicitWorkspace, K, dz, T) -> _GroundNodes
+
+The node list of a single reservoir node at temperature `T` [K], with conductivity `K`
+[W m-1 K-1] and thickness `dz` [m] and no heat capacity, held in `ws.reservoir`.
+"""
+function _reservoir_nodes!(ws::_ExplicitWorkspace, K::Float64, dz::Float64, T::Float64)
+    Cs, W, H, Kr, dzr = ws.reservoir
+    Cs[1] = 0.0; W[1] = 0.0; H[1] = 0.0; Kr[1] = K; dzr[1] = dz
+    return _GroundNodes(Cs, W, H, Kr, dzr, T, 0)
+end
+
 _ExplicitWorkspace() = _ExplicitWorkspace(Float64[], Float64[], Float64[], Float64[], Float64[], Float64[],
-    Float64[], Float64[], Float64[], Float64[], Float64[], Float64[], Float64[], ([0.0], [0.0], [0.0], [0.0], [0.0]))
+    Float64[], Float64[], Float64[], Float64[], Float64[], ([0.0], [0.0], [0.0], [0.0], [0.0]))
 
 """
     _ImplicitWorkspace()
@@ -214,7 +224,7 @@ end
 # Every tuple holds only `Vector{Float64}`: a `for` over a tuple of mixed element types boxes each
 # element and allocates on every call, which is why `ColumnWorkspace.delete_cell` is resized apart.
 _workspace_buffers(ws::_ExplicitWorkspace) = (ws.M_inv, ws.H, ws.Q_sw, ws.A_face, ws.M, ws.W, ws.K,
-    ws.dz, ws.C_min, ws.T, ws.T_pre, ws.R, ws.G)
+    ws.dz, ws.C_min, ws.R, ws.G)
 _workspace_buffers(ws::_ImplicitWorkspace) =
     (ws.M, ws.H, ws.Q_sw, ws.A_face, ws.rhs, ws.sup, ws.T_it, ws.M_eff, ws.T_old, ws.mode)
 
