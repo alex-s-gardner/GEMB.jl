@@ -153,10 +153,12 @@ bound of [`_surface_relaxation_dt`](@ref).
 - Lafaysse, M., et al. (2026). Version 3.0.2 of the Crocus snowpack model. *Geosci. Model Dev.*
   19, 6273-6334.
 """
-function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64},
-    density::Vector{Float64}, water::Vector{Float64}, gn::_GroundNodes,
-    shortwave_flux::Vector{Float64}, sfc::_ThermalSurface, emissivity::Float64,
-    emissivity_melt_switch::Bool, β::Float64, cfs::ClimateForcingStep, mp::ModelParameters)
+function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::AbstractVector{Float64},
+    density::AbstractVector{Float64}, water::AbstractVector{Float64}, gn::_GroundNodes,
+    shortwave_flux::AbstractVector{Float64}, sfc::_ThermalSurface, emissivity::Float64,
+    emissivity_melt_switch::Bool, β::Float64, cfs::ClimateForcingStep, mp::ModelParameters;
+    verbose::Bool=false, refrozen::AbstractVector{Float64}=zeros(length(dz)),
+    K_snow::Union{Nothing,AbstractVector{Float64}}=nothing, uncapped::Bool=false)
 
     ns = length(dz)
     ng = length(gn.H)
@@ -176,7 +178,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
     h_scale = enthalpy_temperature_scale(mp)
 
     if ns > 0
-        K_snow = thermal_conductivity(temperature, density, mp)
+        K_snow = something(K_snow, thermal_conductivity(temperature, density, mp))
         for i in 1:ns
             M[i] = density[i] * dz[i]
             M_inv[i] = 1.0 / (M[i] * h_scale)
@@ -250,7 +252,11 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
     EC_cum = 0.0; EC_liquid_cum = 0.0
     T_pre = Vector{Float64}(undef, m)
 
+    sw_total = verbose ? sum(shortwave_flux) * dt : 0.0
     for _ in 1:n_steps
+        if verbose
+            E_initial = sum(H)
+        end
         T1_0 = T[1]
         if ns > 0
             liquid = _surface_liquid(mp, H[1], M[1], W[1]) + EC_liquid_cum > 0.0
@@ -264,7 +270,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         end
         Λ = dlw + dshf + dlhf
         if Λ < 0.0
-            F1 = m == 2 ? A[1] * (T_bottom - (ns == 1 ? min(T1_0, CtoK) : T1_0)) :
+            F1 = m == 2 ? A[1] * (T_bottom - (ns == 1 && !uncapped ? min(T1_0, CtoK) : T1_0)) :
                  A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W, M_inv) - T1_0)
             Q0 = longwave_downward + (lw_up + shf + lhf) * dt
             ΔT1 = (Q_sw[1] + Q0 + F1) / (C1 - Λ * dt)
@@ -288,13 +294,13 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         F_prev = 0.0
         for i in 1:m-2
             # The snow side of the snow–ground face is at most the melting point.
-            F = A[i] * (T_pre[i+1] - (i == ns ? min(T_pre[i], CtoK) : T_pre[i]))
+            F = A[i] * (T_pre[i+1] - (i == ns && !uncapped ? min(T_pre[i], CtoK) : T_pre[i]))
             H[i] += F - F_prev
             H[i+1] += Q_sw[i+1]
             i == ns && (ground_cum += F)
             F_prev = F
         end
-        F_basal = A[m-1] * (T_bottom - (m - 1 == ns ? min(T_pre[m-1], CtoK) : T_pre[m-1]))
+        F_basal = A[m-1] * (T_bottom - (m - 1 == ns && !uncapped ? min(T_pre[m-1], CtoK) : T_pre[m-1]))
         m - 1 == ns && (ground_cum += F_basal)
         basal_cum += F_basal
         H[m-1] += F_basal - F_prev
@@ -304,9 +310,17 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
             emissivity = T[1] < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
                          mp.emissivity_grain_radius_large
         end
+        if verbose
+            E_used = sum(H) - E_initial
+            E_supplied = sw_total + Q_surface + F_basal
+            E_delta = E_used - E_supplied
+            (abs(E_delta) > energy_tolerance(E_initial) || isnan(E_delta)) && error(
+                "energy not conserved in thermodynamics equations: supplied = $(E_supplied) J, " *
+                "used = $(E_used) J")
+        end
     end
 
-    refrozen = zeros(ns)
+    fill!(refrozen, 0.0)
     for i in 1:ns
         if water[i] > 0.0
             _wet_cell_handoff!(mp, temperature, dz, density, water, refrozen, i, H[i], M[i])
