@@ -8,18 +8,17 @@
         -> (longwave_upward, heat_flux_sensible, heat_flux_latent, heat_flux_basal,
             evaporation_condensation, evaporation_condensation_liquid, refrozen)
 
-Advance `ns ≥ 1` snow cells over one forcing step with the explicit finite-volume enthalpy scheme
-of [`_thermal_solve_ground!`](@ref), the snow resting on a reservoir held at `T_base` [K]. The
-reservoir is the face below the deepest cell: the conductance there is that cell's half-thickness,
-`2K_n/dz_n`, and the snow side of the face is taken at `min(T_n, 273.15)` as at the snow–soil
-face of `:ground` (Crocus's lower-boundary flux, `snowcro.F90`, `PGBAS`). `shortwave_flux` [W
-m-2] covers the `ns` cells and, last, what the snow transmits, which the reservoir absorbs.
+Advance `ns ≥ 1` snow cells over one forcing step on a reservoir held at `T_base` [K], with
+[`_thermal_solve_ground!`](@ref): the reservoir is a single ground node of no thickness and no
+heat capacity at `T_base`, so the face below the deepest snow cell has the conductance of that
+cell's half-thickness, `2K_n/dz_n`, and the snow side of the face is taken at
+`min(T_n, 273.15)`, as at the snow–soil face of `:ground` (Crocus's lower-boundary flux,
+`snowcro.F90`, `PGBAS`). `shortwave_flux` [W m-2] covers the `ns` cells and, last, what the snow
+transmits, which the reservoir absorbs and which is therefore not passed to the solve.
 
 `heat_flux_basal` [W m-2, positive upward] is the step mean of the conductive flux from the
-reservoir into the deepest snow cell. The surface balance, the wet-cell plateau and
-[`_wet_cell_handoff!`](@ref) are those of the snow cells of `:ground`. The sub-step is the
-explicit stability limit of the snow cells, the reservoir face included, and the surface
-relaxation bound. `refrozen` [kg m-2] is the pore water frozen by `_wet_cell_handoff!`.
+reservoir into the deepest snow cell. `refrozen` [kg m-2] is the snow pore water frozen by
+[`_wet_cell_handoff!`](@ref).
 """
 function _thermal_solve_prescribed!(temperature::Vector{Float64}, dz::Vector{Float64},
     density::Vector{Float64}, water::Vector{Float64}, T_base::Float64,
@@ -30,100 +29,11 @@ function _thermal_solve_prescribed!(temperature::Vector{Float64}, dz::Vector{Flo
     ns >= 1 || throw(ArgumentError("_thermal_solve_prescribed! needs at least one snow cell"))
     length(shortwave_flux) == ns + 1 || throw(DimensionMismatch(
         "shortwave_flux has $(length(shortwave_flux)) entries, the snow $(ns) cells plus the base"))
-
-    h_water = specific_enthalpy_water(mp)
-    M = [density[i] * dz[i] for i in 1:ns]
-    W = copy(water)
-    H = [M[i] * specific_enthalpy(mp, temperature[i]) + water[i] * h_water for i in 1:ns]
-    K = thermal_conductivity(temperature, density, mp)
-    Cmin = [density[i] * heat_capacity(mp, temperature[i]) * dz[i] for i in 1:ns]
-    T = copy(temperature)
-    W[1] > 0.0 && (T[1] = _wet_cell_temperature(mp, H[1], M[1], W[1]))
-
-    # Face conductances [W m-2 K-1]: G[i] between cells i and i+1, G[ns] to the reservoir.
-    G = Vector{Float64}(undef, ns)
-    for i in 1:ns-1
-        G[i] = 1.0 / (dz[i+1] / (2 * K[i+1]) + dz[i] / (2 * K[i]))
-    end
-    G[ns] = 2 * K[ns] / dz[ns]
-
-    max_safe_dt = Inf
-    G_prev = 0.0
-    for i in 1:ns
-        max_safe_dt = min(max_safe_dt, Cmin[i] / (G[i] + G_prev))
-        G_prev = G[i]
-    end
-    Λ0 = _surface_energy_balance_and_slope(T[1], emissivity, sfc, cfs)[6]
-    C1_0 = (M[1] + W[1]) * heat_capacity(mp, T[1])
-    max_safe_dt = min(max_safe_dt, THERMAL_SURFACE_STEP_FRACTION * C1_0 / (G[1] + abs(Λ0)))
-    dt = _find_dt_divisor(max_safe_dt * mp.thermal_explicit_safety_factor, mp.dt_divisors)
-    n_steps = round(Int, cfs.dt / dt)
-
-    Q_sw = [shortwave_flux[i] * dt for i in 1:ns]
-    A = G .* dt
-    longwave_downward = cfs.longwave_downward * dt
-    cell_T(i, Hi) = W[i] > 0.0 ? _wet_cell_temperature(mp, Hi, M[i], W[i]) :
-                    temperature_from_specific_enthalpy(mp, Hi / M[i])
-
-    lw_cum = 0.0; shf_cum = 0.0; lhf_cum = 0.0; basal_cum = 0.0
-    EC_cum = 0.0; EC_liquid_cum = 0.0
-    T_pre = Vector{Float64}(undef, ns)
-
-    for _ in 1:n_steps
-        T1_0 = T[1]
-        liquid = _surface_liquid(mp, H[1], M[1], W[1]) + EC_liquid_cum > 0.0
-        lw_up, shf, lhf, latent_heat, _, dlw, dshf, dlhf =
-            _surface_fluxes_and_slopes(T1_0, emissivity, sfc, cfs, liquid)
-        Λ = dlw + dshf + dlhf
-        if Λ < 0.0
-            C1 = (M[1] + W[1]) * heat_capacity(mp, T1_0)
-            T_below = ns > 1 ? cell_T(2, H[2]) : T_base
-            F1 = (ns > 1 ? A[1] : A[ns]) * (T_below - (ns > 1 ? T1_0 : min(T1_0, CtoK)))
-            Q0 = longwave_downward + (lw_up + shf + lhf) * dt
-            ΔT1 = (Q_sw[1] + Q0 + F1) / (C1 - Λ * dt)
-            lw_up += dlw * ΔT1
-            shf += dshf * ΔT1
-            lhf += dlhf * ΔT1
-        end
-        lhf_cum += lhf * dt
-        shf_cum += shf * dt
-        lw_cum -= lw_up * dt
-        EC = lhf / latent_heat * dt
-        EC_cum += EC
-        latent_heat == LV && (EC_liquid_cum += EC)
-        Q_surface = longwave_downward + lw_up * dt + (shf + lhf) * dt
-
-        for i in 1:ns
-            T_pre[i] = cell_T(i, H[i])
-        end
-        H[1] += Q_surface
-        F_prev = 0.0
-        for i in 1:ns-1
-            F = A[i] * (T_pre[i+1] - T_pre[i])
-            H[i] += Q_sw[i] + F - F_prev
-            F_prev = F
-        end
-        F_basal = A[ns] * (T_base - min(T_pre[ns], CtoK))
-        H[ns] += Q_sw[ns] + F_basal - F_prev
-        basal_cum += F_basal
-
-        T[1] = cell_T(1, H[1])
-        if emissivity_melt_switch
-            emissivity = T[1] < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
-                         mp.emissivity_grain_radius_large
-        end
-    end
-
-    refrozen = zeros(ns)
-    for i in 1:ns
-        if water[i] > 0.0
-            _wet_cell_handoff!(mp, temperature, dz, density, water, refrozen, i, H[i], M[i])
-        else
-            temperature[i] = temperature_from_specific_enthalpy(mp, H[i] / M[i])
-        end
-    end
-    return lw_cum / cfs.dt, shf_cum / cfs.dt, lhf_cum / cfs.dt, basal_cum / cfs.dt, EC_cum,
-        EC_liquid_cum, sum(refrozen)
+    reservoir = _GroundNodes([0.0], [0.0], [0.0], [1.0], [0.0], T_base, 0)
+    sw = vcat(view(shortwave_flux, 1:ns), 0.0)
+    lw, shf, lhf, basal, EC, EC_liquid, _, refrozen = _thermal_solve_ground!(temperature, dz,
+        density, water, reservoir, sw, sfc, emissivity, emissivity_melt_switch, 1.0, cfs, mp)
+    return lw, shf, lhf, basal, EC, EC_liquid, refrozen
 end
 
 """

@@ -192,7 +192,9 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         H[i] = gn.H[j]
         K[i] = gn.K[j]
         dzc[i] = gn.dz[j]
-        Tj = ground_state(mp, gn.Cs[j], gn.W[j], gn.H[j])[1]
+        # The bottom node is the reservoir: its temperature is `T_bottom`, and its heat capacity
+        # enters no stability bound.
+        Tj = j == ng ? gn.T_bottom : ground_state(mp, gn.Cs[j], gn.W[j], gn.H[j])[1]
         Cmin[i] = gn.Cs[j] + gn.W[j] * heat_capacity(mp, min(Tj, CtoK))
         T[i] = Tj
     end
@@ -254,7 +256,8 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         end
         Λ = dlw + dshf + dlhf
         if Λ < 0.0
-            F1 = A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W) - T1_0)
+            F1 = m == 2 ? A[1] * (T_bottom - (ns == 1 ? min(T1_0, CtoK) : T1_0)) :
+                 A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W) - T1_0)
             Q0 = longwave_downward + (lw_up + shf + lhf) * dt
             ΔT1 = (Q_sw[1] + Q0 + F1) / (C1 - Λ * dt)
             lw_up += dlw * ΔT1
