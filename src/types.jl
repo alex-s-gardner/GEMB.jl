@@ -128,9 +128,20 @@ struct _ExplicitWorkspace
     H::Vector{Float64}       # cell enthalpy [J m-2]
     Q_sw::Vector{Float64}    # SW absorbed per sub-step [J m-2]
     A_face::Vector{Float64}  # face conductance * dt [J m-2 K-1]
+    M::Vector{Float64}       # snow matrix mass [kg m-2]
+    W::Vector{Float64}       # snow pore water [kg m-2]
+    K::Vector{Float64}       # cell conductivity [W m-1 K-1]
+    dz::Vector{Float64}      # cell thickness [m]
+    C_min::Vector{Float64}   # sensible heat capacity for the stability bound [J m-2 K-1]
+    T::Vector{Float64}       # cell temperature [K]
+    T_pre::Vector{Float64}   # start-of-sub-step temperature [K]
+    R::Vector{Float64}       # face resistance [m2 K W-1]
+    G::Vector{Float64}       # face conductance [W m-2 K-1]
+    # The one-node reservoir of a glacier column (`Cs`, `W`, `H`, `K`, `dz`), refilled each call.
+    reservoir::NTuple{5,Vector{Float64}}
 end
 
-_ExplicitWorkspace() = _ExplicitWorkspace(Float64[], Float64[], Float64[], Float64[])
+_ExplicitWorkspace() = _ExplicitWorkspace(ntuple(_ -> Float64[], 13)..., ntuple(_ -> [0.0], 5))
 
 """
     _ImplicitWorkspace()
@@ -201,7 +212,8 @@ end
 # would need a generated function to stay type-stable; an explicit tuple is clearer and inlines.
 # Every tuple holds only `Vector{Float64}`: a `for` over a tuple of mixed element types boxes each
 # element and allocates on every call, which is why `ColumnWorkspace.delete_cell` is resized apart.
-_workspace_buffers(ws::_ExplicitWorkspace) = (ws.M_inv, ws.H, ws.Q_sw, ws.A_face)
+_workspace_buffers(ws::_ExplicitWorkspace) = (ws.M_inv, ws.H, ws.Q_sw, ws.A_face, ws.M, ws.W, ws.K,
+    ws.dz, ws.C_min, ws.T, ws.T_pre, ws.R, ws.G)
 _workspace_buffers(ws::_ImplicitWorkspace) =
     (ws.M, ws.H, ws.Q_sw, ws.A_face, ws.rhs, ws.sup, ws.T_it, ws.M_eff, ws.T_old, ws.mode)
 

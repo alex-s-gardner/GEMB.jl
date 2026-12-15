@@ -194,12 +194,16 @@ function _thermal_solve!(solver::ExplicitThermal,
     # face above it is the glacier column's own.
     n = m - 1
     T_bottom = temperature[m]
-    reservoir = _GroundNodes([0.0], [0.0], [0.0], [K[m]], [dz[m]], T_bottom, 0)
+    ws = _solver_workspace(solver, workspace)
+    Cs_r, W_r, H_r, K_r, dz_r = ws.reservoir
+    Cs_r[1] = 0.0; W_r[1] = 0.0; H_r[1] = 0.0; K_r[1] = K[m]; dz_r[1] = dz[m]
+    reservoir = _GroundNodes(Cs_r, W_r, H_r, K_r, dz_r, T_bottom, 0)
     refrozen = view(workspace.refrozen, 1:m)
     lw, shf, lhf, basal, EC, EC_liquid, _, _ = _thermal_solve_ground!(view(temperature, 1:n),
         view(dz, 1:n), view(density, 1:n), view(water, 1:n), reservoir, view(shortwave_flux, 1:m), sfc,
         sfc.emissivity, sfc.emissivity_melt_switch, 1.0, cfs, mp; verbose,
-        refrozen=view(refrozen, 1:n), K_snow=view(K, 1:n), uncapped=true)
+        refrozen=view(refrozen, 1:n), K_snow=view(K, 1:n), uncapped=true,
+        workspace=ws)
     verbose && temperature[m] != T_bottom && error("temperature of bottom grid cell changed " *
         "inside of thermal function: original = $(T_bottom) K, updated = $(temperature[m]) K")
     return lw, shf, lhf, basal, EC, EC_liquid

@@ -102,9 +102,12 @@ end
 # mass times `enthalpy_temperature_scale`), ground nodes through `ground_state`.
 @inline function _combined_cell_temperature(mp::ModelParameters, gn::_GroundNodes, ns::Int,
     i::Int, H::Float64, M::Vector{Float64}, W::Vector{Float64}, M_inv::Vector{Float64})
-    i <= ns && return _cell_temperature(mp, H, M_inv[i], M[i], W[i])
-    j = i - ns
-    return ground_state(mp, gn.Cs[j], gn.W[j], H)[1]
+    # Indices are within the column: `i ≤ length(M)` and `i − ns ≤ length(gn.Cs)` by construction.
+    @inbounds begin
+        i <= ns && return _cell_temperature(mp, H, M_inv[i], M[i], W[i])
+        j = i - ns
+        return ground_state(mp, gn.Cs[j], gn.W[j], H)[1]
+    end
 end
 
 """
@@ -158,7 +161,8 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     shortwave_flux::AbstractVector{Float64}, sfc::_ThermalSurface, emissivity::Float64,
     emissivity_melt_switch::Bool, β::Float64, cfs::ClimateForcingStep, mp::ModelParameters;
     verbose::Bool=false, refrozen::AbstractVector{Float64}=zeros(length(dz)),
-    K_snow::Union{Nothing,AbstractVector{Float64}}=nothing, uncapped::Bool=false)
+    K_snow::Union{Nothing,AbstractVector{Float64}}=nothing, uncapped::Bool=false,
+    workspace::_ExplicitWorkspace=_ExplicitWorkspace())
 
     ns = length(dz)
     ng = length(gn.H)
@@ -166,14 +170,15 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     length(shortwave_flux) == m || throw(DimensionMismatch(
         "shortwave_flux has $(length(shortwave_flux)) cells, the column $(m)"))
 
-    M = zeros(m)                        # snow matrix mass [kg m-2]
-    M_inv = zeros(m)                    # 1 / (snow mass * enthalpy scale), as the glacier solver
-    W = zeros(m)                        # snow pore water [kg m-2]
-    H = Vector{Float64}(undef, m)       # cell enthalpy [J m-2]
-    K = Vector{Float64}(undef, m)
-    dzc = Vector{Float64}(undef, m)
-    Cmin = Vector{Float64}(undef, m)    # sensible heat capacity for the stability bound [J m-2 K-1]
-    T = Vector{Float64}(undef, m)       # surface-cell temperature lives in T[1]
+    # Buffers from the caller's workspace, reused across steps; every entry 1 … m is written
+    # before it is read, and entries past m are not read.
+    ws = _resize_workspace!(workspace, m)
+    M = ws.M; M_inv = ws.M_inv; W = ws.W; H = ws.H; K = ws.K; dzc = ws.dz; Cmin = ws.C_min
+    T = ws.T                            # surface-cell temperature lives in T[1]
+    # Ground nodes carry no snow mass: their `M`, `M_inv` and `W` entries are zero.
+    for i in ns+1:m
+        M[i] = 0.0; M_inv[i] = 0.0; W[i] = 0.0
+    end
     h_water = specific_enthalpy_water(mp)
     h_scale = enthalpy_temperature_scale(mp)
 
@@ -207,8 +212,8 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
         T[1] = _wet_cell_temperature(mp, H[1], M[1], W[1])
     end
 
-    R = Vector{Float64}(undef, m - 1)   # face resistance [m2 K W-1]
-    G = Vector{Float64}(undef, m - 1)   # face conductance [W m-2 K-1]
+    R = ws.R                            # face resistance [m2 K W-1], faces 1 … m-1
+    G = ws.G                            # face conductance [W m-2 K-1]
     i_surface = gn.surface_node == 0 ? 0 : ns + gn.surface_node
     for i in 1:m-1
         # Node-to-face distances: half a cell, but none above the node of `i_surface` and the
@@ -241,21 +246,27 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     dt = _find_dt_divisor(max_safe_dt * mp.thermal_explicit_safety_factor, mp.dt_divisors)
     n_steps = round(Int, cfs.dt / dt)
 
-    Q_sw = [shortwave_flux[i] * dt for i in 1:m]
+    Q_sw = ws.Q_sw
+    for i in 1:m
+        Q_sw[i] = shortwave_flux[i] * dt
+    end
     Q_sw[m-1] += Q_sw[m]
     Q_sw[m] = 0.0
     # The face conductance times `dt` as the glacier solver forms it: `dt` over the resistance.
-    A = dt ./ R
+    A = ws.A_face
+    for i in 1:m-1
+        A[i] = dt / R[i]
+    end
     longwave_downward = cfs.longwave_downward * dt
 
     lw_cum = 0.0; shf_cum = 0.0; lhf_cum = 0.0; basal_cum = 0.0; ground_cum = 0.0
     EC_cum = 0.0; EC_liquid_cum = 0.0
-    T_pre = Vector{Float64}(undef, m)
+    T_pre = ws.T_pre
 
     sw_total = verbose ? sum(shortwave_flux) * dt : 0.0
     for _ in 1:n_steps
         if verbose
-            E_initial = sum(H)
+            E_initial = sum(view(H, 1:m))
         end
         T1_0 = T[1]
         if ns > 0
@@ -286,24 +297,39 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
         latent_heat == LV && (EC_liquid_cum += EC)
         Q_surface = longwave_downward + lw_up * dt + (shf + lhf) * dt
 
-        for i in 1:m-1
-            T_pre[i] = _combined_cell_temperature(mp, gn, ns, i, H[i], M, W, M_inv)
+        # One pass: each cell's start-of-sub-step temperature is mapped just before the face below
+        # it needs it, then the face flux is applied to both cells. Every face flux uses
+        # start-of-sub-step temperatures (forward Euler), as two separate passes would.
+        @inbounds begin
+            T_up = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
+            H[1] += Q_sw[1] + Q_surface
+            ns == 0 && (ground_cum -= Q_sw[1] + Q_surface)
+            F_prev = 0.0
+            # Faces between two snow cells: no cap, and both temperatures from the snow map.
+            for i in 1:min(ns - 1, m - 2)
+                T_dn = _cell_temperature(mp, H[i+1], M_inv[i+1], M[i+1], W[i+1])
+                F = A[i] * (T_dn - T_up)
+                H[i] += F - F_prev
+                H[i+1] += Q_sw[i+1]
+                F_prev = F
+                T_up = T_dn
+            end
+            # The snow–ground face and the faces between ground nodes.
+            for i in max(ns, 1):m-2
+                T_dn = _combined_cell_temperature(mp, gn, ns, i + 1, H[i+1], M, W, M_inv)
+                # The snow side of the snow–ground face is at most the melting point.
+                F = A[i] * (T_dn - (i == ns && !uncapped ? min(T_up, CtoK) : T_up))
+                H[i] += F - F_prev
+                H[i+1] += Q_sw[i+1]
+                i == ns && (ground_cum += F)
+                F_prev = F
+                T_up = T_dn
+            end
+            F_basal = A[m-1] * (T_bottom - (m - 1 == ns && !uncapped ? min(T_up, CtoK) : T_up))
+            m - 1 == ns && (ground_cum += F_basal)
+            basal_cum += F_basal
+            H[m-1] += F_basal - F_prev
         end
-        H[1] += Q_sw[1] + Q_surface
-        ns == 0 && (ground_cum -= Q_sw[1] + Q_surface)
-        F_prev = 0.0
-        for i in 1:m-2
-            # The snow side of the snow–ground face is at most the melting point.
-            F = A[i] * (T_pre[i+1] - (i == ns && !uncapped ? min(T_pre[i], CtoK) : T_pre[i]))
-            H[i] += F - F_prev
-            H[i+1] += Q_sw[i+1]
-            i == ns && (ground_cum += F)
-            F_prev = F
-        end
-        F_basal = A[m-1] * (T_bottom - (m - 1 == ns && !uncapped ? min(T_pre[m-1], CtoK) : T_pre[m-1]))
-        m - 1 == ns && (ground_cum += F_basal)
-        basal_cum += F_basal
-        H[m-1] += F_basal - F_prev
 
         T[1] = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
         if emissivity_melt_switch
@@ -311,7 +337,7 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
                          mp.emissivity_grain_radius_large
         end
         if verbose
-            E_used = sum(H) - E_initial
+            E_used = sum(view(H, 1:m)) - E_initial
             E_supplied = sw_total + Q_surface + F_basal
             E_delta = E_used - E_supplied
             (abs(E_delta) > energy_tolerance(E_initial) || isnan(E_delta)) && error(
