@@ -785,7 +785,7 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # the `temperature_ground` forcing layer, with no soil column (see `gemb_core_prescribed`);
     # of the `ground_*` fields it reads `ground_albedo`, `ground_emissivity`, `ground_roughness`,
     # `ground_evaporation_factor` and `ground_snow_cells_max`. Every `ground_*` field is read only
-    # under `:ground` or `:prescribed`.
+    # under `:ground`, `:prescribed` or `:debris` (below).
     lower_boundary::Symbol = :ice
     # Depth of the soil column [m] (ISBA-DIF's 20-layer grid reaches 10 m).
     ground_depth::Float64 = 10.0
@@ -817,6 +817,28 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     ground_temperature_deep::Float64 = NaN
     # Most snow cells the column may hold over the ground; snow beyond it is merged.
     ground_snow_cells_max::Int = 100
+    # `:debris` places the snow on a supraglacial debris layer over glacier ice. The debris and
+    # the top `debris_ice_depth` metres of ice are a fixed column (`debris_column`); the bottom
+    # ice cell is held at `ground_temperature_deep`. The snow-free surface balance is solved on
+    # the debris with `ground_emissivity`, `ground_roughness` and `ground_evaporation_factor`,
+    # at the albedo `ground_albedo`; heat conducts through the debris and melts the ice below,
+    # whose melt runs off and is replaced from below as `ice_flux`, so the ice surface stays at
+    # the base of the debris. The debris thickness does not change.
+    # Debris thickness [m].
+    debris_thickness::Float64 = 0.1
+    # Debris porosity [m3 m-3] and volumetric pore water, liquid plus ice [m3 m-3], held fixed.
+    # 0.3 is the median porosity of the DebDaB debris-property compilation (Groeneveld et al.,
+    # 2025, Earth Syst. Sci. Data 17).
+    debris_porosity::Float64 = 0.3
+    debris_water::Float64 = 0.05
+    # Bulk conductivity of the debris [W m-1 K-1], held fixed: the effective conductivity that
+    # temperature profiles in debris give, whose median in DebDaB is near 1.0. Density [kg m-3]
+    # and specific heat capacity [J kg-1 K-1] of the debris rock: those of granite and gneiss.
+    debris_conductivity::Float64 = 1.0
+    debris_solid_density::Float64 = 2700.0
+    debris_solid_heat_capacity::Float64 = 750.0
+    # Depth of glacier ice below the debris that the column resolves [m].
+    debris_ice_depth::Float64 = 10.0
 
     # --- Thermal Solver ---
     # Which scheme advances the temperature profile. Selected by type, not by symbol, so the

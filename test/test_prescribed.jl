@@ -27,7 +27,7 @@ _seasonal_base(cf) = [CtoK + 3.0 * cos(2π * (dayofyear(t) - 200) / 365)
     @test_throws "it is NaN at step 100" gemb(initialize_profile(mp, cf), _with_base(cf, Tb), mp)
     @test_throws "ExplicitThermal" GEMB.initialize_parameters(lower_boundary=:prescribed,
         thermal_solver=ImplicitThermal())
-    @test_throws "lower_boundary must be ice, ground or prescribed" GEMB.initialize_parameters(
+    @test_throws "lower_boundary must be ice, ground, prescribed or debris" GEMB.initialize_parameters(
         lower_boundary=:soil)
     @test_throws "has no state to spin up" gemb_spinup(initialize_profile(mp, cf),
         _with_base(cf, _seasonal_base(cf)), mp)

@@ -26,10 +26,12 @@ const GROUND_LAYER_DEEP_DZ = 2.0
 # (2, 4, 8, 20 and 40 in.).
 const GROUND_OUTPUT_DEPTHS = (0.05, 0.1, 0.2, 0.5, 1.0)
 
-# Material codes of the `material` profile layer of a `lower_boundary = :ground` column.
+# Material codes of the `material` profile layer of a `lower_boundary = :ground` or `:debris` column.
 const MATERIAL_SNOW = 0.0     # snow, firn or ice above the ground
 const MATERIAL_GROUND = 1.0   # soil
 const MATERIAL_EMPTY = 2.0    # an unused snow slot: zero thickness, mass and enthalpy
+const MATERIAL_DEBRIS = 3.0   # supraglacial debris (`lower_boundary = :debris`)
+const MATERIAL_ICE = 4.0      # glacier ice below the debris (`lower_boundary = :debris`)
 
 """
     ground_grid(depth) -> dz [m]
@@ -56,21 +58,27 @@ end
 """
     GroundColumn
 
-The fixed soil column of a `lower_boundary = :ground` run, surface first: cell thickness `dz`
-[m], solids heat capacity per unit area `C_solid = (1 − φ)·ρ_s·c_s·dz` [J m-2 K-1], pore-water
-mass `water_total = θ·ρ_w·dz` [kg m-2], and the solids and dry-soil conductivities shared by
-every cell [W m-1 K-1]. Built by [`ground_column`](@ref) from `ModelParameters` and `dz`; holds
-no state that changes during a run.
+The fixed mineral-and-ice column below the snow of a `lower_boundary = :ground` or `:debris` run,
+surface first. Per cell: thickness `dz` [m], solids heat capacity per unit area
+`C_solid = (1 − φ)·ρ_s·c_s·dz` [J m-2 K-1], pore-water mass `water_total` [kg m-2], solids
+density `density_solid` [kg m-3], solids and dry conductivities [W m-1 K-1], degree of
+saturation and porosity, and the `material` code of the cell. A soil column repeats one material
+over every cell ([`ground_column`](@ref)); a debris column stacks debris over ice
+([`debris_column`](@ref)). An ice cell has no solids, and its pore water is the ice itself.
+`ice_top` is the first ice cell, the one at the debris–ice interface, or 0 in a column without
+ice. Holds no state that changes during a run.
 """
 struct GroundColumn
     dz::Vector{Float64}
     C_solid::Vector{Float64}
     water_total::Vector{Float64}
-    density_bulk::Float64       # solids and all pore water per unit volume [kg m-3]
-    conductivity_solid::Float64
-    conductivity_dry::Float64
-    saturation::Float64         # degree of saturation θ/φ
-    porosity::Float64
+    density_solid::Vector{Float64}
+    conductivity_solid::Vector{Float64}
+    conductivity_dry::Vector{Float64}
+    saturation::Vector{Float64}    # degree of saturation θ/φ
+    porosity::Vector{Float64}
+    material::Vector{Float64}
+    ice_top::Int
 end
 
 """
@@ -95,23 +103,109 @@ end
 """
     ground_column(mp, dz) -> GroundColumn
 
-The soil column of `dz` [m] under `mp`'s `ground_*` parameters.
+The soil column of `dz` [m] under `mp`'s `ground_*` parameters: every cell the same soil.
 """
 function ground_column(mp::ModelParameters, dz::AbstractVector{<:Real})
     φ = mp.ground_porosity
     θ = mp.ground_water
     dzv = Vector{Float64}(dz)
+    n = length(dzv)
     C_solid = [(1 - φ) * mp.ground_solid_density * mp.ground_solid_heat_capacity * d for d in dzv]
     water_total = [θ * DENSITY_WATER * d for d in dzv]
-    density_bulk = (1 - φ) * mp.ground_solid_density + θ * DENSITY_WATER
-    return GroundColumn(dzv, C_solid, water_total, density_bulk, mp.ground_solid_conductivity,
-        ground_dry_conductivity(φ, mp.ground_solid_density), θ / φ, φ)
+    return GroundColumn(dzv, C_solid, water_total, fill(mp.ground_solid_density, n),
+        fill(mp.ground_solid_conductivity, n),
+        fill(ground_dry_conductivity(φ, mp.ground_solid_density), n), fill(θ / φ, n), fill(φ, n),
+        fill(MATERIAL_GROUND, n), 0)
+end
+
+# Thickness bounds of the debris cells [m]: the top `DEBRIS_TOP_DEPTH` of the layer is resolved at
+# `DEBRIS_DZ_TOP`, where the diurnal temperature wave is steepest, and the rest at `DEBRIS_DZ_DEEP`.
+# The ice below starts with a `DEBRIS_ICE_DZ_TOP` cell and grows by `DEBRIS_ICE_DZ_GROWTH` per cell
+# to the column bottom. The top ice cell's node is at its upper face, the debris–ice interface,
+# where ice melts (see `_GroundNodes`), so the cell's thickness adds no resistance between the
+# debris and the melt and can be as thick as the explicit sub-step favors.
+const DEBRIS_DZ_TOP = 0.02
+const DEBRIS_TOP_DEPTH = 0.1
+const DEBRIS_DZ_DEEP = 0.1
+const DEBRIS_ICE_DZ_TOP = 0.05
+const DEBRIS_ICE_DZ_GROWTH = 1.5
+
+# `n` equal cells filling `depth`, each at most `dz_max` thick.
+_equal_cells(depth::Real, dz_max::Real) = (n = max(1, ceil(Int, depth / dz_max - D_TOLERANCE));
+    fill(depth / n, n))
+
+"""
+    debris_grid(thickness, ice_depth) -> (dz_debris, dz_ice) [m]
+
+Cell thicknesses of a debris layer `thickness` metres thick and of the `ice_depth` metres of ice
+below it, surface first. The debris is `DEBRIS_DZ_TOP` cells over its top `DEBRIS_TOP_DEPTH` and
+`DEBRIS_DZ_DEEP` cells below that; the ice is a `DEBRIS_ICE_DZ_TOP` cell, then cells growing by
+`DEBRIS_ICE_DZ_GROWTH`, the last ending at `ice_depth`. A layer thinner than one top cell is a single cell.
+"""
+function debris_grid(thickness::Real, ice_depth::Real)
+    top = min(Float64(thickness), DEBRIS_TOP_DEPTH)
+    dz_debris = _equal_cells(top, DEBRIS_DZ_TOP)
+    thickness > top + D_TOLERANCE && append!(dz_debris, _equal_cells(thickness - top, DEBRIS_DZ_DEEP))
+    dz_ice = [DEBRIS_ICE_DZ_TOP]
+    z = DEBRIS_ICE_DZ_TOP
+    d = DEBRIS_ICE_DZ_TOP
+    while z < ice_depth - D_TOLERANCE
+        d *= DEBRIS_ICE_DZ_GROWTH
+        d = min(d, ice_depth - z)
+        # A remainder thinner than half the next cell joins it, so no sliver ends the column.
+        ice_depth - (z + d) < d / 2 && (d = ice_depth - z)
+        push!(dz_ice, d)
+        z += d
+    end
+    length(dz_ice) >= 2 || error("debris_grid: the ice below the debris needs at least 2 cells; " *
+                                 "ice_depth = $(ice_depth) m gives $(length(dz_ice))")
+    return dz_debris, dz_ice
 end
 
 """
-    ground_conductivity(g, liquid, total) -> k [W m-1 K-1]
+    debris_column(mp) -> GroundColumn
 
-Conductivity of a soil cell holding `liquid` of its `total` pore water [kg m-2] unfrozen, after
+The debris-over-ice column of `lower_boundary = :debris`: `mp.debris_thickness` metres of debris
+of porosity `mp.debris_porosity` holding `mp.debris_water` of pore water (volume fraction) on the
+grid of [`debris_grid`](@ref), over `mp.debris_ice_depth` metres of glacier ice. A debris cell's
+solids are rock of `mp.debris_solid_density` and `mp.debris_solid_heat_capacity`, so its heat
+capacity and the freezing of its pore water follow [`ground_enthalpy`](@ref) as a soil cell's do;
+it conducts at the fixed bulk conductivity `mp.debris_conductivity`. An
+ice cell has porosity 1 and no solids: its pore water, `mp.density_ice·dz` of it, is the ice, so
+[`ground_state`](@ref) puts it on a melting plateau at 273.15 K. Melt on that plateau leaves the
+column (see [`gemb_core_ground`](@ref)).
+"""
+function debris_column(mp::ModelParameters)
+    dz_d, dz_i = debris_grid(mp.debris_thickness, mp.debris_ice_depth)
+    nd = length(dz_d); ni = length(dz_i)
+    φ = mp.debris_porosity
+    θ = mp.debris_water
+    dz = vcat(dz_d, dz_i)
+    C_solid = vcat([(1 - φ) * mp.debris_solid_density * mp.debris_solid_heat_capacity * d for d in dz_d],
+        zeros(ni))
+    water_total = vcat([θ * DENSITY_WATER * d for d in dz_d], [mp.density_ice * d for d in dz_i])
+    k = mp.debris_conductivity
+    return GroundColumn(dz, C_solid, water_total,
+        vcat(fill(mp.debris_solid_density, nd), zeros(ni)),
+        vcat(fill(k, nd), zeros(ni)),
+        vcat(fill(k, nd), fill(GROUND_CONDUCTIVITY_ICE, ni)),
+        vcat(fill(θ / φ, nd), ones(ni)), vcat(fill(φ, nd), ones(ni)),
+        vcat(fill(MATERIAL_DEBRIS, nd), fill(MATERIAL_ICE, ni)), nd + 1)
+end
+
+"""
+    column_below_snow(mp) -> GroundColumn
+
+The fixed column below the snow of `mp.lower_boundary`: the soil of [`ground_column`](@ref) under
+`:ground`, the debris over ice of [`debris_column`](@ref) under `:debris`.
+"""
+column_below_snow(mp::ModelParameters) = mp.lower_boundary === :debris ? debris_column(mp) :
+    ground_column(mp, ground_grid(mp.ground_depth))
+
+"""
+    ground_conductivity(g, j, liquid, total) -> k [W m-1 K-1]
+
+Conductivity of cell `j` of `g` holding `liquid` of its `total` pore water [kg m-2] unfrozen, after
 Johansen (1975) as ISBA implements it (`soil.F90:236-266`):
 
     k     = Ke·(k_sat − k_dry) + k_dry
@@ -121,23 +215,29 @@ Johansen (1975) as ISBA implements it (`soil.F90:236-266`):
 with `f` the frozen fraction of the pore water, `k_s` the solids conductivity,
 `k_i = 2.22` and `k_w = 0.57`. The Kersten number `Ke` is the unfrozen form `log10(Sr) + 1` of
 Johansen for fine soil, blended linearly in `f` with the frozen form `Sr`, as ISBA does
-("a smooth transition from thawed to frozen soils"). A cell without pore water is dry soil.
+("a smooth transition from thawed to frozen soils"). A cell without pore water is dry soil, and
+an ice cell (porosity 1, no solids) conducts as ice, or as water once melted. A debris cell
+conducts at its fixed bulk conductivity, held in `g.conductivity_dry`.
 
 # References
 - Johansen, O. (1975). *Thermal conductivity of soils*. PhD thesis, University of Trondheim.
 - Peters-Lidard, C. D., et al. (1998). *J. Atmos. Sci.* 55, 1209-1224.
 - ISBA-DIF in SURFEX v8 (`soil.F90`, `thrmcondz.F90`), as distributed with Crocus 3.0.2.
 """
-@inline function ground_conductivity(g::GroundColumn, liquid::Float64, total::Float64)
-    total > 0.0 || return g.conductivity_dry
+@inline function ground_conductivity(g::GroundColumn, j::Int, liquid::Float64, total::Float64)
+    g.material[j] == MATERIAL_DEBRIS && return g.conductivity_dry[j]
+    # An ice cell (no solids) conducts as ice, or as water once melted.
+    g.material[j] == MATERIAL_ICE && return total > 0.0 && liquid >= total ? GROUND_CONDUCTIVITY_WATER :
+                                   GROUND_CONDUCTIVITY_ICE
+    total > 0.0 || return g.conductivity_dry[j]
     f = clamp(1.0 - liquid / total, 0.0, 1.0)
-    φ = g.porosity
+    φ = g.porosity[j]
     u = (1.0 - f) * φ
-    k_sat = g.conductivity_solid^(1.0 - φ) * GROUND_CONDUCTIVITY_ICE^(φ - u) *
+    k_sat = g.conductivity_solid[j]^(1.0 - φ) * GROUND_CONDUCTIVITY_ICE^(φ - u) *
             GROUND_CONDUCTIVITY_WATER^u
-    Sr = max(GROUND_SATURATION_MIN, g.saturation)
+    Sr = max(GROUND_SATURATION_MIN, g.saturation[j])
     Ke = (1.0 - f) * (log10(Sr) + 1.0) + f * Sr
-    return Ke * (k_sat - g.conductivity_dry) + g.conductivity_dry
+    return Ke * (k_sat - g.conductivity_dry[j]) + g.conductivity_dry[j]
 end
 
 # Enthalpy bounds of the freezing plateau of a ground node of solids heat capacity `Cs`

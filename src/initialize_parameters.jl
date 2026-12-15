@@ -189,29 +189,59 @@ function validate_parameters(mp::ModelParameters)
     @assert 0 <= mp.surface_slope <= 1 "surface_slope must be in [0, 1] m m-1 (a gradient, not degrees)"
 
     # Lower boundary
-    @assert mp.lower_boundary in (:ice, :ground, :prescribed) "lower_boundary must be ice, ground or prescribed"
+    @assert mp.lower_boundary in (:ice, :ground, :prescribed, :debris) "lower_boundary must be ice, ground, prescribed or debris"
+    validate_lower_boundary_parameters(mp)
+    return nothing
+end
+
+# Whether the snow lies on a column of cells below it that the thermal solve resolves: the soil of
+# `:ground`, or the debris and ice of `:debris`.
+_has_ground_column(mp::ModelParameters) = mp.lower_boundary in (:ground, :debris)
+
+# The checks of the settings `mp.lower_boundary` reads; none under `:ice`.
+function validate_lower_boundary_parameters(mp::ModelParameters)
     mp.lower_boundary === :ground && validate_ground_parameters(mp)
+    mp.lower_boundary === :debris && validate_debris_parameters(mp)
     mp.lower_boundary === :prescribed && validate_prescribed_parameters(mp)
+    return nothing
+end
+
+# The settings of the snow and of the snow-free surface that `:ground`, `:prescribed` and `:debris`
+# share. The snow-free surface's albedo must be at least `albedo_min`.
+function _validate_snow_over_ground(mp::ModelParameters, albedo_min::Float64)
+    lb = mp.lower_boundary
+    @assert mp.thermal_solver isa ExplicitThermal "lower_boundary=:$lb requires thermal_solver=ExplicitThermal()"
+    @assert mp.horizontal_strain_rate == 0 "lower_boundary=:$lb requires horizontal_strain_rate = 0"
+    @assert albedo_min <= mp.ground_albedo <= 0.5 "ground_albedo must be in [$albedo_min, 0.5]"
+    @assert 0.8 <= mp.ground_emissivity <= 1 "ground_emissivity must be in [0.8, 1]"
+    @assert 1e-4 <= mp.ground_roughness <= 0.5 "ground_roughness must be in [1e-4, 0.5] m"
+    @assert 0 <= mp.ground_evaporation_factor <= 1 "ground_evaporation_factor must be in [0, 1]"
+    @assert 3 <= mp.ground_snow_cells_max <= 1000 "ground_snow_cells_max must be in [3, 1000] (the count controller merges pairs below the surface cell)"
+    @assert mp.drift_rate == 0 "lower_boundary=:$lb requires drift_rate = 0 (prescribed erosion of a thin seasonal pack is not supported)"
     return nothing
 end
 
 # The `:prescribed` base has no soil column, so only the snow-over-ground settings apply; the
 # base temperature comes from the forcing.
-function validate_prescribed_parameters(mp::ModelParameters)
-    @assert mp.thermal_solver isa ExplicitThermal "lower_boundary=:prescribed requires thermal_solver=ExplicitThermal()"
-    @assert mp.horizontal_strain_rate == 0 "lower_boundary=:prescribed requires horizontal_strain_rate = 0"
-    @assert 0.05 <= mp.ground_albedo <= 0.5 "ground_albedo must be in [0.05, 0.5]"
-    @assert 0.8 <= mp.ground_emissivity <= 1 "ground_emissivity must be in [0.8, 1]"
-    @assert 1e-4 <= mp.ground_roughness <= 0.5 "ground_roughness must be in [1e-4, 0.5] m"
-    @assert 0 <= mp.ground_evaporation_factor <= 1 "ground_evaporation_factor must be in [0, 1]"
-    @assert 3 <= mp.ground_snow_cells_max <= 1000 "ground_snow_cells_max must be in [3, 1000] (the count controller merges pairs below the surface cell)"
-    @assert mp.drift_rate == 0 "lower_boundary=:prescribed requires drift_rate = 0 (prescribed erosion of a thin seasonal pack is not supported)"
+validate_prescribed_parameters(mp::ModelParameters) = _validate_snow_over_ground(mp, 0.05)
+
+# The debris column shares the snow-over-ground settings and the surface parameters of `:ground`;
+# its own fields describe the debris and the ice below it.
+function validate_debris_parameters(mp::ModelParameters)
+    _validate_snow_over_ground(mp, 0.03)
+    @assert isfinite(mp.ground_temperature_deep) && 200 <= mp.ground_temperature_deep <= CtoK "lower_boundary=:debris requires ground_temperature_deep, the temperature of the ice at depth [K], in [200, 273.15] (got $(mp.ground_temperature_deep))"
+    @assert 0.005 <= mp.debris_thickness <= 5 "debris_thickness must be in [0.005, 5] m (got $(mp.debris_thickness))"
+    @assert 0 < mp.debris_porosity < 1 "debris_porosity must be in (0, 1) (got $(mp.debris_porosity))"
+    @assert 0 <= mp.debris_water <= mp.debris_porosity "debris_water must be in [0, debris_porosity] (got $(mp.debris_water), porosity $(mp.debris_porosity))"
+    @assert 0.1 <= mp.debris_conductivity <= 5 "debris_conductivity must be in [0.1, 5] W m-1 K-1 (got $(mp.debris_conductivity))"
+    @assert 1000 <= mp.debris_solid_density <= 3500 "debris_solid_density must be in [1000, 3500] kg m-3"
+    @assert 500 <= mp.debris_solid_heat_capacity <= 2000 "debris_solid_heat_capacity must be in [500, 2000] J kg-1 K-1"
+    @assert 1 <= mp.debris_ice_depth <= 100 "debris_ice_depth must be in [1, 100] m (got $(mp.debris_ice_depth))"
     return nothing
 end
 
 function validate_ground_parameters(mp::ModelParameters)
-    @assert mp.thermal_solver isa ExplicitThermal "lower_boundary=:ground requires thermal_solver=ExplicitThermal()"
-    @assert mp.horizontal_strain_rate == 0 "lower_boundary=:ground requires horizontal_strain_rate = 0 (the ground does not strain)"
+    _validate_snow_over_ground(mp, 0.05)
     @assert isfinite(mp.ground_temperature_deep) && 200 <= mp.ground_temperature_deep <= 320 "lower_boundary=:ground requires ground_temperature_deep, the mean annual ground temperature [K], in [200, 320] (got $(mp.ground_temperature_deep))"
     @assert 1 <= mp.ground_depth <= 100 "ground_depth must be in [1, 100] m (got $(mp.ground_depth))"
     @assert 0 < mp.ground_porosity < 1 "ground_porosity must be in (0, 1) (got $(mp.ground_porosity))"
@@ -219,11 +249,5 @@ function validate_ground_parameters(mp::ModelParameters)
     @assert 0.5 <= mp.ground_solid_conductivity <= 8 "ground_solid_conductivity must be in [0.5, 8] W m-1 K-1 (quartz is 7.7)"
     @assert 1000 <= mp.ground_solid_density <= 3500 "ground_solid_density must be in [1000, 3500] kg m-3"
     @assert 500 <= mp.ground_solid_heat_capacity <= 2000 "ground_solid_heat_capacity must be in [500, 2000] J kg-1 K-1"
-    @assert 0.05 <= mp.ground_albedo <= 0.5 "ground_albedo must be in [0.05, 0.5]"
-    @assert 0.8 <= mp.ground_emissivity <= 1 "ground_emissivity must be in [0.8, 1]"
-    @assert 1e-4 <= mp.ground_roughness <= 0.5 "ground_roughness must be in [1e-4, 0.5] m"
-    @assert 0 <= mp.ground_evaporation_factor <= 1 "ground_evaporation_factor must be in [0, 1]"
-    @assert 3 <= mp.ground_snow_cells_max <= 1000 "ground_snow_cells_max must be in [3, 1000] (the count controller merges pairs below the surface cell)"
-    @assert mp.drift_rate == 0 "lower_boundary=:ground requires drift_rate = 0 (prescribed erosion of a thin seasonal pack is not supported)"
     return nothing
 end

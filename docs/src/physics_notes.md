@@ -585,6 +585,25 @@ prescribed ground at `ground_albedo`, its balance evaluated at the prescribed te
 snow takes that temperature, as Crocus hands a vanishing snow cover to the soil. For tests of
 snow physics where a measured near-surface soil temperature is the boundary condition.
 
+**`lower_boundary = :debris`** (opt-in) puts the snow on a supraglacial debris layer of fixed
+thickness `debris_thickness` over `debris_ice_depth` (10 m) of glacier ice, on the `:ground`
+column. Debris cells are no thicker than 2 cm over the top 10 cm and 10 cm below; they have a
+fixed bulk conductivity `debris_conductivity` (default 1.0 W m⁻¹ K⁻¹, near the median of the
+DebDaB compilation, Groeneveld et al., 2025), porosity `debris_porosity` and pore water
+`debris_water` that freezes and thaws on the soil enthalpy plateau. Ice cells have no solids, so
+they sit on a 0 °C melting plateau. The top ice cell (5 cm) has its node at its upper face, the
+debris–ice interface, so its thickness adds no resistance between the debris and the melt; cells
+below grow by 1.5×. After each step the liquid in an ice cell runs off as `melt_ice` (also in
+`melt` and `runoff`), and the same mass of ice at 0 °C replaces it from below (`ice_flux`, m of
+ice), so the ice surface stays at the base of the debris and height change is defined as for a
+clean column. The deepest cell is held at `ground_temperature_deep` (≤ 0 °C). Snow-free, the
+balance is solved on the debris with the `:ground` surface scheme at `ground_albedo`,
+`ground_emissivity`, `ground_roughness` and `ground_evaporation_factor`; the vapor exchanged
+with the debris is `evaporation_condensation_ground`. Melt energy that passes the last snow cell
+is handed down the debris cell by cell, each up to its melting point, rather than all to the top
+cell, which with millimeters of debris would otherwise jump far above 0 °C in one step. The debris
+is static: no supply, thinning, ponds or ice cliffs, and no airflow through it.
+
 ## Initialization and spinup
 
 **Default convergence.** With no criterion given, `gemb_spinup` exits once the least-squares
