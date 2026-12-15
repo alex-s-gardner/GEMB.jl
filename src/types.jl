@@ -847,7 +847,8 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # at the albedo `ground_albedo`; heat conducts through the debris and melts the ice below,
     # whose melt runs off and is replaced from below as `ice_flux`, so the ice surface stays at
     # the base of the debris. The debris thickness does not change.
-    # Debris thickness [m].
+    # Debris thickness [m], held fixed for the whole run: no debris is supplied, removed or
+    # thickened by melt.
     debris_thickness::Float64 = 0.1
     # Debris porosity [m3 m-3] and volumetric pore water, liquid plus ice [m3 m-3], held fixed.
     # 0.3 is the porosity most studies use; measured values are mostly 0.2-0.45 in the DebDaB

@@ -92,3 +92,19 @@ metamorphism. The calibration is described under Fresh snow on the Physics Notes
 | `surface_slope` | **0.0** | m m⁻¹ | Hydraulic gradient; read only under `:ZuoOerlemans`/`:Darcy` |
 | `output_viscosity` | **`false`** | – | Adds a `viscosity` output layer; populated only under `:Crocus`/`:CrocusPure` |
 
+## Debris cover (`lower_boundary = :debris`)
+
+These are read only under `lower_boundary = :debris`, which also reads `ground_albedo`, `ground_emissivity`, `ground_roughness`, `ground_evaporation_factor` and `ground_temperature_deep` (the ice temperature at depth, at most 273.15 K). The physics is in the physics notes, under *Ground lower boundary*.
+
+!!! warning "The debris thickness does not evolve"
+    `debris_thickness` is held fixed for the whole run. Debris supply, removal and thickening as the ice below melts are not modeled; ice melt is the melt under the prescribed thickness.
+
+| Parameter | Default | Units | Notes |
+|---|---|---|---|
+| `debris_thickness` | **0.1** | m | Fixed for the whole run; bounded to [0.005, 5] |
+| `debris_conductivity` | **1.0** | W m⁻¹ K⁻¹ | Bulk conductivity, fixed; bounded to [0.1, 5]; the median of the 179 entries of DebDaB is 0.98 (Fontrodona-Bach et al., 2025) |
+| `debris_porosity` | **0.3** | m³ m⁻³ | Fixed; bounded to (0, 1); mostly 0.2–0.45 in DebDaB |
+| `debris_water` | **0.05** | m³ m⁻³ | Pore water, liquid plus ice, fixed; at most `debris_porosity`; freezes and thaws at 0 °C |
+| `debris_solid_density` | **2700.0** | kg m⁻³ | Rock density (granite and gneiss); bounded to [1000, 3500] |
+| `debris_solid_heat_capacity` | **750.0** | J kg⁻¹ K⁻¹ | Rock specific heat capacity; bounded to [500, 2000] |
+| `debris_ice_depth` | **10.0** | m | Depth of glacier ice resolved below the debris; bounded to [1, 100] |

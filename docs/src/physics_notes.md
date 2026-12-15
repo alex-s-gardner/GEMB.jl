@@ -608,6 +608,18 @@ is handed down the debris cell by cell, each up to its melting point, rather tha
 cell, which with millimeters of debris would otherwise jump far above 0 °C in one step. The debris
 is static: no supply, thinning, ponds or ice cliffs, and no airflow through it.
 
+!!! warning "The debris thickness does not evolve"
+    `debris_thickness` is held fixed for the whole run, including spin-up. Three processes that
+    change it are not modeled: englacial debris melting out at the surface, debris being
+    redistributed or removed, and the debris thickening as the ice below it melts. On a glacier whose debris
+    thickens or thins over the period of a run, the modeled ice melt is the melt under the
+    prescribed thickness, not under the evolving one. Where the thickness changes, run the column
+    for a sequence of periods, each at its own thickness.
+
+    The debris column also holds no firn: snow on the debris lasts at most until it melts, and
+    the ice below the debris is replaced from below as it melts. It represents debris-covered ice
+    in the ablation area, and a column cannot carry firn above debris or debris above firn.
+
 ## Initialization and spinup
 
 **Default convergence.** With no criterion given, `gemb_spinup` exits once the least-squares
