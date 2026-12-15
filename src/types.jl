@@ -141,7 +141,8 @@ struct _ExplicitWorkspace
     reservoir::NTuple{5,Vector{Float64}}
 end
 
-_ExplicitWorkspace() = _ExplicitWorkspace(ntuple(_ -> Float64[], 13)..., ntuple(_ -> [0.0], 5))
+_ExplicitWorkspace() = _ExplicitWorkspace(Float64[], Float64[], Float64[], Float64[], Float64[], Float64[],
+    Float64[], Float64[], Float64[], Float64[], Float64[], Float64[], Float64[], ([0.0], [0.0], [0.0], [0.0], [0.0]))
 
 """
     _ImplicitWorkspace()
