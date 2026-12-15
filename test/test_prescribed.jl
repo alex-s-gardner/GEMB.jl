@@ -95,8 +95,10 @@ end
         # Measured: 0.47 % of A (daily, 300 s), 0.51 % (5-day, 900 s). The error is the base
         # being held at its step-midpoint value through each step; it falls with the step.
         @test err / A < tol
-        # Energy through the base is the basal flux.
-        @test abs(H(T) - E0 - E_in) < 1e-6
+        # Energy through the base is the basal flux, to GEMB's energy tolerance: the solver recovers
+        # temperature through a cached reciprocal of the mass, so each sub-step's enthalpy
+        # round trip carries a relative error of order 1e-16.
+        @test abs(H(T) - E0 - E_in) < GEMB.energy_tolerance(E0)
     end
 end
 

@@ -570,6 +570,9 @@ deepest cell held at `ground_temperature_deep`, snow-free ground at `ground_albe
 leaving the snow base as runoff, and a variable snow cell count in fixed snow slots; spun up by
 `gemb_spinup_ground` on the mean ground temperature.
 
+All four lower boundaries are advanced by the same explicit thermal solver; they differ only in
+the nodes below the snow (see [Thermal solvers](@ref)).
+
 **Snow-free ground surface fluxes (`:ground` only).** The turbulent transfer over snow-free
 ground uses the wind `√(U² + w*²)` with the free-convection velocity `w*` of Beljaars (1995)
 (ECMWF IFS eqs. 3.17-3.18, `z_i` = 1000 m), so a calm sunlit hour still loses heat to the air;
@@ -588,8 +591,9 @@ snow physics where a measured near-surface soil temperature is the boundary cond
 **`lower_boundary = :debris`** (opt-in) puts the snow on a supraglacial debris layer of fixed
 thickness `debris_thickness` over `debris_ice_depth` (10 m) of glacier ice, on the `:ground`
 column. Debris cells are no thicker than 2 cm over the top 10 cm and 10 cm below; they have a
-fixed bulk conductivity `debris_conductivity` (default 1.0 W m⁻¹ K⁻¹, near the median of the
-DebDaB compilation, Groeneveld et al., 2025), porosity `debris_porosity` and pore water
+fixed bulk conductivity `debris_conductivity` (default 1.0 W m⁻¹ K⁻¹; the median of the 179
+entries of the DebDaB compilation is 0.98, Fontrodona-Bach et al., 2025, Earth Syst. Sci. Data
+17, 4213), porosity `debris_porosity` (0.3, the value most studies use) and pore water
 `debris_water` that freezes and thaws on the soil enthalpy plateau. Ice cells have no solids, so
 they sit on a 0 °C melting plateau. The top ice cell (5 cm) has its node at its upper face, the
 debris–ice interface, so its thickness adds no resistance between the debris and the melt; cells

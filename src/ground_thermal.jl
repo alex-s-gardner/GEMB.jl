@@ -1,6 +1,6 @@
-# Thermal solve of a `lower_boundary = :ground` column: `ns` snow cells (possibly none) over the
-# fixed soil column, solved together as one column whose bottom (the deepest ground cell) is the
-# Dirichlet reservoir.
+# The explicit thermal solve of every lower boundary: `ns` snow cells (possibly none) over a list
+# of nodes below them (soil, debris and ice, or a single reservoir node), solved together as one
+# column whose bottom node is the Dirichlet reservoir.
 
 """
     _ground_turbulent_heat_flux(T1, sfc, cfs, β)
@@ -98,15 +98,16 @@ struct _GroundNodes
 end
 
 # Temperature of cell `i` of the combined column from its enthalpy `H`: snow cells `1:ns` through
-# GEMB's dry and wet-cell maps, ground nodes through `ground_state`.
+# the glacier solver's map ([`_cell_temperature`](@ref), with the cached reciprocal `M_inv` of the
+# mass times `enthalpy_temperature_scale`), ground nodes through `ground_state`.
 @inline function _combined_cell_temperature(mp::ModelParameters, gn::_GroundNodes, ns::Int,
-    i::Int, H::Float64, M::Vector{Float64}, W::Vector{Float64})
-    if i <= ns
-        return W[i] > 0.0 ? _wet_cell_temperature(mp, H, M[i], W[i]) :
-               temperature_from_specific_enthalpy(mp, H / M[i])
+    i::Int, H::Float64, M::Vector{Float64}, W::Vector{Float64}, M_inv::Vector{Float64})
+    # Indices are within the column: `i ≤ length(M)` and `i − ns ≤ length(gn.Cs)` by construction.
+    @inbounds begin
+        i <= ns && return _cell_temperature(mp, H, M_inv[i], M[i], W[i])
+        j = i - ns
+        return ground_state(mp, gn.Cs[j], gn.W[j], H)[1]
     end
-    j = i - ns
-    return ground_state(mp, gn.Cs[j], gn.W[j], H)[1]
 end
 
 """
@@ -155,10 +156,13 @@ bound of [`_surface_relaxation_dt`](@ref).
 - Lafaysse, M., et al. (2026). Version 3.0.2 of the Crocus snowpack model. *Geosci. Model Dev.*
   19, 6273-6334.
 """
-function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64},
-    density::Vector{Float64}, water::Vector{Float64}, gn::_GroundNodes,
-    shortwave_flux::Vector{Float64}, sfc::_ThermalSurface, emissivity::Float64,
-    emissivity_melt_switch::Bool, β::Float64, cfs::ClimateForcingStep, mp::ModelParameters)
+function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::AbstractVector{Float64},
+    density::AbstractVector{Float64}, water::AbstractVector{Float64}, gn::_GroundNodes,
+    shortwave_flux::AbstractVector{Float64}, sfc::_ThermalSurface, emissivity::Float64,
+    emissivity_melt_switch::Bool, β::Float64, cfs::ClimateForcingStep, mp::ModelParameters;
+    verbose::Bool=false, refrozen::AbstractVector{Float64}=zeros(length(dz)),
+    K_snow::Union{Nothing,AbstractVector{Float64}}=nothing, uncapped::Bool=false,
+    workspace::_ExplicitWorkspace=_ExplicitWorkspace())
 
     ns = length(dz)
     ng = length(gn.H)
@@ -166,25 +170,27 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
     length(shortwave_flux) == m || throw(DimensionMismatch(
         "shortwave_flux has $(length(shortwave_flux)) cells, the column $(m)"))
 
-    M = zeros(m)                        # snow matrix mass [kg m-2]
-    W = zeros(m)                        # snow pore water [kg m-2]
-    H = Vector{Float64}(undef, m)       # cell enthalpy [J m-2]
-    K = Vector{Float64}(undef, m)
-    dzc = Vector{Float64}(undef, m)
-    Cmin = Vector{Float64}(undef, m)    # sensible heat capacity for the stability bound [J m-2 K-1]
-    T = Vector{Float64}(undef, m)       # surface-cell temperature lives in T[1]
+    # Buffers from the caller's workspace, reused across steps; every entry 1 … m is written
+    # before it is read, and entries past m are not read.
+    ws = _resize_workspace!(workspace, m)
+    M = ws.M; M_inv = ws.M_inv; W = ws.W; H = ws.H; K = ws.K; dzc = ws.dz; Cmin = ws.C_min
+    # Ground nodes carry no snow mass: their `M`, `M_inv` and `W` entries are zero.
+    for i in ns+1:m
+        M[i] = 0.0; M_inv[i] = 0.0; W[i] = 0.0
+    end
     h_water = specific_enthalpy_water(mp)
+    h_scale = enthalpy_temperature_scale(mp)
 
     if ns > 0
-        K_snow = thermal_conductivity(temperature, density, mp)
+        K_snow = K_snow === nothing ? thermal_conductivity(temperature, density, mp) : K_snow
         for i in 1:ns
             M[i] = density[i] * dz[i]
+            M_inv[i] = 1.0 / (M[i] * h_scale)
             W[i] = water[i]
             H[i] = M[i] * specific_enthalpy(mp, temperature[i]) + water[i] * h_water
             K[i] = K_snow[i]
             dzc[i] = dz[i]
             Cmin[i] = density[i] * heat_capacity(mp, temperature[i]) * dz[i]
-            T[i] = temperature[i]
         end
     end
     for j in 1:ng
@@ -192,24 +198,32 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         H[i] = gn.H[j]
         K[i] = gn.K[j]
         dzc[i] = gn.dz[j]
-        Tj = ground_state(mp, gn.Cs[j], gn.W[j], gn.H[j])[1]
+        # The bottom node is the reservoir: its temperature is `T_bottom`, and its heat capacity
+        # enters no stability bound.
+        Tj = j == ng ? gn.T_bottom : ground_state(mp, gn.Cs[j], gn.W[j], gn.H[j])[1]
         Cmin[i] = gn.Cs[j] + gn.W[j] * heat_capacity(mp, min(Tj, CtoK))
-        T[i] = Tj
+        ns == 0 && j == 1 && (T1 = Tj)
     end
     T_bottom = gn.T_bottom
     # A wet surface snow cell is held at its solve temperature from the first sub-step.
-    if ns > 0 && W[1] > 0.0
-        T[1] = _wet_cell_temperature(mp, H[1], M[1], W[1])
+    if ns > 0
+        T1 = W[1] > 0.0 ? _wet_cell_temperature(mp, H[1], M[1], W[1]) : temperature[1]
     end
 
-    G = Vector{Float64}(undef, m - 1)   # face conductance [W m-2 K-1]
+    R = ws.R                            # face resistance [m2 K W-1], faces 1 … m-1
+    G = ws.G                            # face conductance [W m-2 K-1]
     i_surface = gn.surface_node == 0 ? 0 : ns + gn.surface_node
     for i in 1:m-1
         # Node-to-face distances: half a cell, but none above the node of `i_surface` and the
-        # whole cell below it.
-        up = (i == i_surface ? dzc[i] : dzc[i] / 2) / K[i]
-        dn = i + 1 == i_surface ? 0.0 : dzc[i+1] / (2 * K[i+1])
-        G[i] = 1.0 / (up + dn)
+        # whole cell below it. Elsewhere the sum is written as the glacier solver writes it.
+        if i == i_surface || i + 1 == i_surface
+            up = (i == i_surface ? dzc[i] : dzc[i] / 2) / K[i]
+            dn = i + 1 == i_surface ? 0.0 : dzc[i+1] / (2 * K[i+1])
+            R[i] = up + dn
+        else
+            R[i] = dzc[i+1] / (2 * K[i+1]) + dzc[i] / (2 * K[i])
+        end
+        G[i] = 1.0 / R[i]
     end
 
     # Stability: diffusion over cells 1 … m-1, and the surface relaxation bound.
@@ -220,28 +234,38 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         G_prev = G[i]
     end
     Λ0 = if ns > 0
-        _surface_energy_balance_and_slope(T[1], emissivity, sfc, cfs)[6]
+        _surface_energy_balance_and_slope(T1, emissivity, sfc, cfs)[6]
     else
-        r = _ground_surface_fluxes_and_slopes(T[1], emissivity, sfc, cfs, β)
+        r = _ground_surface_fluxes_and_slopes(T1, emissivity, sfc, cfs, β)
         r[5] + r[6] + r[7]
     end
-    C1_0 = ns > 0 ? (M[1] + W[1]) * heat_capacity(mp, T[1]) : Cmin[ns+1]
+    C1_0 = ns > 0 ? (M[1] + W[1]) * heat_capacity(mp, T1) : Cmin[ns+1]
     max_safe_dt = min(max_safe_dt, THERMAL_SURFACE_STEP_FRACTION * C1_0 / (G[1] + abs(Λ0)))
     dt = _find_dt_divisor(max_safe_dt * mp.thermal_explicit_safety_factor, mp.dt_divisors)
     n_steps = round(Int, cfs.dt / dt)
 
-    Q_sw = [shortwave_flux[i] * dt for i in 1:m]
+    Q_sw = ws.Q_sw
+    for i in 1:m
+        Q_sw[i] = shortwave_flux[i] * dt
+    end
     Q_sw[m-1] += Q_sw[m]
     Q_sw[m] = 0.0
-    A = G .* dt
+    # The face conductance times `dt` as the glacier solver forms it: `dt` over the resistance.
+    A = ws.A_face
+    for i in 1:m-1
+        A[i] = dt / R[i]
+    end
     longwave_downward = cfs.longwave_downward * dt
 
     lw_cum = 0.0; shf_cum = 0.0; lhf_cum = 0.0; basal_cum = 0.0; ground_cum = 0.0
     EC_cum = 0.0; EC_liquid_cum = 0.0
-    T_pre = Vector{Float64}(undef, m)
 
+    sw_total = verbose ? sum(shortwave_flux) * dt : 0.0
     for _ in 1:n_steps
-        T1_0 = T[1]
+        if verbose
+            E_initial = sum(view(H, 1:m))
+        end
+        T1_0 = T1
         if ns > 0
             liquid = _surface_liquid(mp, H[1], M[1], W[1]) + EC_liquid_cum > 0.0
             lw_up, shf, lhf, latent_heat, _, dlw, dshf, dlhf =
@@ -254,7 +278,8 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         end
         Λ = dlw + dshf + dlhf
         if Λ < 0.0
-            F1 = A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W) - T1_0)
+            F1 = m == 2 ? A[1] * (T_bottom - (ns == 1 && !uncapped ? min(T1_0, CtoK) : T1_0)) :
+                 A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W, M_inv) - T1_0)
             Q0 = longwave_downward + (lw_up + shf + lhf) * dt
             ΔT1 = (Q_sw[1] + Q0 + F1) / (C1 - Λ * dt)
             lw_up += dlw * ΔT1
@@ -269,38 +294,61 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         latent_heat == LV && (EC_liquid_cum += EC)
         Q_surface = longwave_downward + lw_up * dt + (shf + lhf) * dt
 
-        for i in 1:m-1
-            T_pre[i] = _combined_cell_temperature(mp, gn, ns, i, H[i], M, W)
+        # One pass: each cell's start-of-sub-step temperature is mapped just before the face below
+        # it needs it, then the face flux is applied to both cells. Every face flux uses
+        # start-of-sub-step temperatures (forward Euler), as two separate passes would.
+        @inbounds begin
+            T_up = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
+            H[1] += Q_sw[1] + Q_surface
+            ns == 0 && (ground_cum -= Q_sw[1] + Q_surface)
+            F_prev = 0.0
+            # Faces between two snow cells: no cap, and both temperatures from the snow map.
+            for i in 1:min(ns - 1, m - 2)
+                T_dn = _cell_temperature(mp, H[i+1], M_inv[i+1], M[i+1], W[i+1])
+                F = A[i] * (T_dn - T_up)
+                H[i] += F - F_prev
+                H[i+1] += Q_sw[i+1]
+                F_prev = F
+                T_up = T_dn
+            end
+            # The snow–ground face and the faces between ground nodes.
+            for i in max(ns, 1):m-2
+                T_dn = _combined_cell_temperature(mp, gn, ns, i + 1, H[i+1], M, W, M_inv)
+                # The snow side of the snow–ground face is at most the melting point.
+                F = A[i] * (T_dn - (i == ns && !uncapped ? min(T_up, CtoK) : T_up))
+                H[i] += F - F_prev
+                H[i+1] += Q_sw[i+1]
+                i == ns && (ground_cum += F)
+                F_prev = F
+                T_up = T_dn
+            end
+            F_basal = A[m-1] * (T_bottom - (m - 1 == ns && !uncapped ? min(T_up, CtoK) : T_up))
+            m - 1 == ns && (ground_cum += F_basal)
+            basal_cum += F_basal
+            H[m-1] += F_basal - F_prev
         end
-        H[1] += Q_sw[1] + Q_surface
-        ns == 0 && (ground_cum -= Q_sw[1] + Q_surface)
-        F_prev = 0.0
-        for i in 1:m-2
-            # The snow side of the snow–ground face is at most the melting point.
-            F = A[i] * (T_pre[i+1] - (i == ns ? min(T_pre[i], CtoK) : T_pre[i]))
-            H[i] += F - F_prev
-            H[i+1] += Q_sw[i+1]
-            i == ns && (ground_cum += F)
-            F_prev = F
-        end
-        F_basal = A[m-1] * (T_bottom - (m - 1 == ns ? min(T_pre[m-1], CtoK) : T_pre[m-1]))
-        m - 1 == ns && (ground_cum += F_basal)
-        basal_cum += F_basal
-        H[m-1] += F_basal - F_prev
 
-        T[1] = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W)
+        T1 = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
         if emissivity_melt_switch
-            emissivity = T[1] < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
+            emissivity = T1 < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
                          mp.emissivity_grain_radius_large
+        end
+        if verbose
+            E_used = sum(view(H, 1:m)) - E_initial
+            E_supplied = sw_total + Q_surface + F_basal
+            E_delta = E_used - E_supplied
+            (abs(E_delta) > energy_tolerance(E_initial) || isnan(E_delta)) && error(
+                "energy not conserved in thermodynamics equations: supplied = $(E_supplied) J, " *
+                "used = $(E_used) J")
         end
     end
 
-    refrozen = zeros(ns)
+    fill!(refrozen, 0.0)
     for i in 1:ns
         if water[i] > 0.0
             _wet_cell_handoff!(mp, temperature, dz, density, water, refrozen, i, H[i], M[i])
         else
-            temperature[i] = temperature_from_specific_enthalpy(mp, H[i] / M[i])
+            temperature[i] = temperature_from_scaled_enthalpy(mp, H[i] * M_inv[i])
         end
     end
     for j in 1:ng-1

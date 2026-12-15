@@ -144,13 +144,9 @@ function gemb(profile::DimStack, climate_forcing::ClimateForcing, mp::ModelParam
         dt_divisors=fast_divisors(dt_int * 10000) ./ 10000
     )
 
-    if _has_ground_column(mp)
+    if mp.lower_boundary !== :ice
         validate_lower_boundary_parameters(mp)
         return _gemb_ground(profile, climate_forcing, mp, model_parameters; verbose,
-            thermal_workspace, column_workspace)
-    elseif mp.lower_boundary === :prescribed
-        validate_prescribed_parameters(mp)
-        return _gemb_prescribed(profile, climate_forcing, mp, model_parameters; verbose,
             thermal_workspace, column_workspace)
     end
 

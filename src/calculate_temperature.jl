@@ -162,14 +162,16 @@ end
     _thermal_solve!(::ExplicitThermal, temperature, dz, density, K, shortwave_flux, water_surface, grain_radius, sfc, cfs, mp, verbose)
 
 Advance the column temperature over one forcing timestep with the explicit finite-volume
-scheme, sub-stepped to the Von Neumann stability limit (see [`_max_safe_dt`](@ref)).
+scheme of [`_thermal_solve_ground!`](@ref), the solver every lower boundary shares: cells
+`1 … m-1` are its snow cells and cell `m` its reservoir node.
 
 `temperature` is updated in place. Returns the forcing-step averages
 `(longwave_upward, heat_flux_sensible, heat_flux_latent, heat_flux_basal,
 evaporation_condensation, evaporation_condensation_liquid)`; the first four are W m-2, the last
 two kg m-2 accumulated over the step.
 
-`water_surface` and `grain_radius` are carried for the verbose diagnostic only. `water` holds
+`water_surface` and `grain_radius` are unread; they are in the signature that
+[`ImplicitThermal`](@ref) shares. `water` holds
 each cell's pore water; a wet cell's temperature during the sub-steps comes from
 [`_wet_cell_temperature`](@ref), which holds it at the melting point while its water freezes.
 
@@ -188,264 +190,23 @@ function _thermal_solve!(solver::ExplicitThermal,
     workspace::ThermalWorkspace, water::AbstractVector{Float64})
 
     m = length(density)
-
-    # `emissivity` is mutated by the melt switch below, so it becomes a local.
-    emissivity = sfc.emissivity
-    emissivity_melt_switch = sfc.emissivity_melt_switch
-
-    # initialize cumulative quantities
-    longwave_upward_cumulative = 0.0
-    EC_cumulative = 0.0
-    EC_liquid_cumulative = 0.0
-    lhf_cumulative = 0.0
-    shf_cumulative = 0.0
-    heat_flux_basal_cumulative = 0.0
-
-    if verbose
-        T_bottom = temperature[end]
-    end
-
-    ## FIND STABLE dt (allocation-free)
-    # The diffusive positivity limit (`_max_safe_dt`), with the pointwise heat capacity; under
-    # `:CuffeyPaterson` that is conservative, since c_p < 2102 everywhere below the melting
-    # point. The surface flux is linearized in the surface cell's new temperature (see the
-    # sub-step loop), so it is stable at any step; `_surface_relaxation_dt` bounds the step for
-    # its accuracy. See `THERMAL_EXPLICIT_SAFETY_FACTOR`.
-    max_safe_dt = min(_max_safe_dt(temperature, dz, density, K, mp),
-        _surface_relaxation_dt(temperature, dz, density, K, mp, sfc, cfs, water[1]))
-    dt = _find_dt_divisor(max_safe_dt * mp.thermal_explicit_safety_factor, mp.dt_divisors)
-
-    ## THERMAL DIFFUSION IN ENTHALPY FORM (Patankar 1980, Ch. 3&4)
-    #
-    # The prognostic is cell enthalpy H [J m-2], not temperature. The previous form folded
-    # the heat capacity into normalized coefficients (`Np`, `Nu`, `Nd`, each a conductance
-    # divided by `ρ·dz·c/dt`), which is exact only for constant c_p: with c_p(T) = a + bT,
-    # a temperature increment ΔT carries h(T+ΔT) − h(T) = ΔT·(a + b(T + ΔT/2)), so freezing
-    # c_p at the cell's start-of-substep value injects (b/2)ΔT² J kg-1 of fictitious energy
-    # every sub-step. The surface cell can swing tens of K per sub-step, which is joules per
-    # kilogram, not round-off.
-    #
-    # Diffusion is applied as one flux per interior face, added to the cell below the face
-    # and subtracted from the cell above it, so the pairwise cancellation is exact to the
-    # last bit and the column total is conserved independently of c_p.
-    #
-    # The mass is carried as its reciprocal: enthalpy → temperature is on the inner loop
-    # twice per cell per sub-step, and a division there costs more than the whole flux
-    # evaluation. `H` is *specific* enthalpy scaled by mass, so `H[i] * M_inv[i]` is the
-    # J kg-1 that the inverse map wants. The `:constant` inverse is itself a division by
-    # `c`, so that constant is folded into the same reciprocal and
-    # `temperature_from_scaled_enthalpy` becomes the identity — no division on the inner loop.
-    # Buffers come from the caller's workspace and are reused across timesteps, so this allocates
-    # only on the first call (see `_resize_workspace!`). `A_face` needs `m-1` entries but is grown
-    # to `m` with the rest — one extra Float64 buys a single-length workspace, and the loops below
-    # bound on `m`, never on `length(A_face)`.
-    ws = _resize_workspace!(_solver_workspace(solver, workspace), m)
-    M_inv = ws.M_inv      # 1 / (cell mass * enthalpy scale)
-    H = ws.H              # cell enthalpy [J m-2] — carried across sub-steps
-    Q_sw = ws.Q_sw        # SW energy absorbed per sub-step [J m-2]
-    A_face = ws.A_face    # face conductance * dt [J m-2 K-1]
-
-    h_scale = enthalpy_temperature_scale(mp)
-    h_water = specific_enthalpy_water(mp)
-    @inbounds for i in 1:m
-        M_cell_i = density[i] * dz[i]
-        M_inv[i] = 1.0 / (M_cell_i * h_scale)
-        # A wet cell's enthalpy counts its water as liquid; see `_wet_cell_temperature`.
-        H[i] = M_cell_i * specific_enthalpy(mp, temperature[i]) + water[i] * h_water
-        Q_sw[i] = shortwave_flux[i] * dt
-    end
-    # The surface flux of the first sub-step reads `temperature[1]`; a wet surface cell is
-    # held at its solve temperature, the melting point while it has water left to freeze.
-    if water[1] > 0.0
-        temperature[1] = _wet_cell_temperature(mp, H[1], density[1] * dz[1], water[1])
-    end
-    @inbounds for i in 1:m-1
-        # `dt` is fixed across sub-steps, so it is folded in here rather than multiplied per
-        # cell per sub-step. A_face is therefore joules per kelvin of face temperature drop.
-        A_face[i] = dt / (dz[i+1] / (2 * K[i+1]) + dz[i] / (2 * K[i]))
-    end
-
-    # Ensure no SW reaches the bottom cell: its share is absorbed by the cell above. This
-    # keeps the Dirichlet bottom cell's enthalpy untouched for the whole solve.
-    @inbounds begin
-        Q_sw[m-1] += shortwave_flux[m] * dt
-        Q_sw[m] = 0.0
-    end
-
-    # Downward longwave incident on the top grid cell [J]. The reflected part leaves again
-    # through `longwave_upward`.
-    longwave_downward = cfs.longwave_downward * dt
-
-    # Total SW absorbed per sub-step, for the verbose budget. Loop-invariant.
-    sw_total = verbose ? sum(shortwave_flux) * dt : 0.0
-
-    ## CALCULATE ENERGY SOURCES AND DIFFUSION FOR EVERY TIME STEP [dt]
-    n_steps = round(Int, cfs.dt / dt)
-
-    # Local variables for loop outputs
-    local longwave_upward::Float64
-    local heat_flux_sensible::Float64
-    local heat_flux_latent::Float64
-    local evaporation_condensation::Float64
-
-    for _ in 1:n_steps
-        # Store initial column enthalpy for the energy conservation check
-        if verbose
-            E_initial = 0.0
-            @inbounds for i in 1:m
-                E_initial += H[i]
-            end
-        end
-
-        # Surface fluxes, semi-implicit: each flux is its value at the start-of-sub-step surface
-        # temperature `min(CtoK, T₁)` plus its slope times the surface cell's temperature change
-        # over the sub-step, F(T₁⁰) + (∂F/∂T)·ΔT₁. With the start-of-sub-step diffusive flux
-        # into cell 1, that change is
-        #     ΔT₁ = (Q_sw + Q⁰ + F₁)/(C₁ − Λ·dt),    Λ = ∂(LW + H + LE)/∂T ≤ 0,
-        # with C₁ the cell's heat capacity [J m-2 K-1] (matrix and water together for a wet
-        # cell below 0 °C, whose water is then frozen). `Λ ≤ 0` makes the surface feedback
-        # stable at any sub-step. The fluxes applied, and returned, are the linearized ones,
-        # so the energy budget is exact.
-        # `emissivity` is the value in force this sub-step (the melt switch below can change
-        # it between sub-steps).
-        T1_0 = temperature[1]
-        # Evaporation at LV needs liquid: the surface cell's own, net of what earlier sub-steps
-        # evaporated (`EC_liquid_cumulative` is negative for a loss).
-        liquid = _surface_liquid(mp, H[1], density[1] * dz[1], water[1]) +
-                 EC_liquid_cumulative > 0.0
-        longwave_upward_flux, heat_flux_sensible, heat_flux_latent, latent_heat, _,
-            dlw, dshf, dlhf = _surface_fluxes_and_slopes(T1_0, emissivity, sfc, cfs, liquid)
-        Λ = dlw + dshf + dlhf
-        if Λ < 0.0
-            C1 = (density[1] * dz[1] + water[1]) * heat_capacity(mp, T1_0)
-            F1 = A_face[1] * (_cell_temperature(mp, H[2], M_inv[2], density[2] * dz[2],
-                water[2]) - T1_0)
-            Q0 = longwave_downward + (longwave_upward_flux + heat_flux_sensible +
-                                      heat_flux_latent) * dt
-            ΔT1 = (Q_sw[1] + Q0 + F1) / (C1 - Λ * dt)
-            longwave_upward_flux += dlw * ΔT1
-            heat_flux_sensible += dshf * ΔT1
-            heat_flux_latent += dlhf * ΔT1
-        end
-
-        lhf_cumulative += heat_flux_latent * dt
-        shf_cumulative += heat_flux_sensible * dt
-
-        # mass loss (-)/accretion(+) due to evaporation/condensation [kg]
-        evaporation_condensation = heat_flux_latent / latent_heat * dt
-
-        # energy supplied by turbulent fluxes [J]
-        thf = (heat_flux_sensible + heat_flux_latent) * dt
-
-        # Upward longwave, emitted plus reflected [J]
-        longwave_upward = longwave_upward_flux * dt
-        longwave_upward_cumulative += -longwave_upward
-
-        # net energy delivered to the surface cell this sub-step [J]
-        Q_surface = (longwave_downward + longwave_upward) + thf
-
-        # Single fused pass: map each cell to its start-of-sub-step temperature, absorb its
-        # source term, then close out the *previous* cell, whose two faces are now both known.
-        # The face fluxes use the start-of-sub-step temperatures (forward Euler), so a
-        # discrete steady state of sources and diffusion is preserved exactly.
-        #
-        # Diffusion is conservative and explicit. F_i is the energy crossing face i (between
-        # cells i and i+1) into cell i, so cell i's net is F_i − F_{i-1}. Applying one flux per
-        # face with opposite signs makes the pairwise cancellation exact to the last bit, so
-        # the column total is conserved independently of c_p. Cell m is the Dirichlet
-        # reservoir: face m-1 supplies F_{m-1} = heat_flux_basal to cell m-1 and nothing is
-        # taken from cell m, whose Q_sw is zero — `temperature[m]` is therefore left exactly
-        # as it came in rather than round-tripped through h⁻¹, which matters because the
-        # check below compares it with an exact `!=`.
-        #
-        # The pre-diffusion temperatures are carried in registers (`T_pre_prev`, `T_pre_i`) —
-        # each is read only at the two faces that bound its cell, so trailing the enthalpy
-        # update one cell behind the source pass keeps it alive exactly long enough. Two
-        # `M_inv` reads and one `A_face` read per cell, one pass, no second sweep.
-        @inbounds begin
-            T_pre_prev = _cell_temperature(mp, H[1], M_inv[1], density[1] * dz[1], water[1])
-            H[1] += Q_sw[1] + Q_surface
-            F_prev = 0.0
-            for i in 1:m-2
-                T_pre_i = _cell_temperature(mp, H[i+1], M_inv[i+1], density[i+1] * dz[i+1],
-                    water[i+1])
-                H[i+1] += Q_sw[i+1]
-                F = A_face[i] * (T_pre_i - T_pre_prev)
-                H[i] += F - F_prev
-                F_prev = F
-                T_pre_prev = T_pre_i
-            end
-
-            # Face m-1 draws on the fixed bottom cell, so its temperature is used directly.
-            heat_flux_basal = A_face[m-1] * (temperature[m] - T_pre_prev)
-            heat_flux_basal_cumulative += heat_flux_basal
-            H[m-1] += heat_flux_basal - F_prev
-
-            # `temperature[1]` is the only cell read again before the next sub-step (surface
-            # fluxes, the emissivity switch, and the verbose diagnostic), so it is the only one
-            # reconstructed here. The interior is recovered once after the sub-step loop
-            # instead of being rewritten `n_steps` times and read by nobody.
-            temperature[1] = _cell_temperature(mp, H[1], M_inv[1], density[1] * dz[1], water[1])
-        end
-
-        # calculate cumulative deposition or condensation (+) / sublimation or evaporation (-)
-        EC_cumulative += evaporation_condensation
-        if latent_heat == LV
-            EC_liquid_cumulative += evaporation_condensation
-        end
-
-        # Emissivity melt switch check. Offset by `T_MELT_SWITCH_TOLERANCE` (1e-4 K), not
-        # the 1e-10 `T_TOLERANCE` used for branch boundaries elsewhere.
-        if emissivity_melt_switch
-            if temperature[1] < (CtoK - T_MELT_SWITCH_TOLERANCE)
-                emissivity = mp.emissivity
-            else
-                emissivity = mp.emissivity_grain_radius_large
-            end
-        end
-
-        # CHECK FOR ENERGY CONSERVATION
-        if verbose
-            E_final = 0.0
-            @inbounds for i in 1:m
-                E_final += H[i]
-            end
-            E_used = E_final - E_initial
-            E_supplied = sw_total + longwave_downward + longwave_upward + thf + heat_flux_basal
-            E_delta = E_used - E_supplied
-
-            E_tolerance = energy_tolerance(E_initial)
-            if (abs(E_delta) > E_tolerance) || isnan(E_delta)
-                @error "inputs" temperature[1] water_surface grain_radius[1] sum(shortwave_flux) cfs.longwave_downward cfs.temperature_air cfs.wind_speed cfs.vapor_pressure cfs.pressure_air
-                @error "internals" sw_total longwave_downward longwave_upward thf heat_flux_basal
-                error("energy not conserved in thermodynamics equations: supplied = $(E_supplied) J, used = $(E_used) J")
-            end
-
-            if T_bottom != temperature[end]
-                error("temperature of bottom grid cell changed inside of thermal function: original = $(T_bottom) K, updated = $(temperature[end]) K")
-            end
-        end
-    end
-
-    # Recover cells 1 … m-1 from the prognostic enthalpy: a dry cell's temperature, and a wet
-    # cell through `_wet_cell_handoff!`. Cell m is the untouched Dirichlet reservoir.
-    @inbounds for i in 1:m-1
-        if water[i] > 0.0
-            _wet_cell_handoff!(mp, temperature, dz, density, water, workspace.refrozen, i, H[i],
-                density[i] * dz[i])
-        else
-            temperature[i] = temperature_from_scaled_enthalpy(mp, H[i] * M_inv[i])
-        end
-    end
-
-    heat_flux_latent_out = lhf_cumulative / cfs.dt    # J -> W/m2
-    heat_flux_sensible_out = shf_cumulative / cfs.dt  # J -> W/m2
-    longwave_upward_out = longwave_upward_cumulative / cfs.dt  # J -> W/m2
-    heat_flux_basal_out = heat_flux_basal_cumulative / cfs.dt  # J -> W/m2
-    evaporation_condensation_out = EC_cumulative
-
-    return longwave_upward_out, heat_flux_sensible_out, heat_flux_latent_out,
-        heat_flux_basal_out, evaporation_condensation_out, EC_liquid_cumulative
+    # The glacier column is all snow, firn and ice: cells 1 … m-1 are snow cells of the shared
+    # explicit solver, and cell m is its reservoir, a single node at the bottom cell's fixed
+    # temperature. The reservoir node has the bottom cell's thickness and conductivity, so the
+    # face above it is the glacier column's own.
+    n = m - 1
+    T_bottom = temperature[m]
+    ws = _solver_workspace(solver, workspace)
+    reservoir = _reservoir_nodes!(ws, K[m], dz[m], T_bottom)
+    refrozen = view(workspace.refrozen, 1:m)
+    lw, shf, lhf, basal, EC, EC_liquid, _, _ = _thermal_solve_ground!(view(temperature, 1:n),
+        view(dz, 1:n), view(density, 1:n), view(water, 1:n), reservoir, view(shortwave_flux, 1:m), sfc,
+        sfc.emissivity, sfc.emissivity_melt_switch, 1.0, cfs, mp; verbose,
+        refrozen=view(refrozen, 1:n), K_snow=view(K, 1:n), uncapped=true,
+        workspace=ws)
+    verbose && temperature[m] != T_bottom && error("temperature of bottom grid cell changed " *
+        "inside of thermal function: original = $(T_bottom) K, updated = $(temperature[m]) K")
+    return lw, shf, lhf, basal, EC, EC_liquid
 end
 
 """

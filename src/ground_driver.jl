@@ -15,8 +15,10 @@ const GROUND_PROFILE_LAYERS = (RESTART_LAYERS..., :material)
 # `evaporation_condensation` exchanged with the debris rather than the snow [kg m-2].
 const DEBRIS_MONOLEVEL_LAYERS = (:melt_ice, :ice_flux, :evaporation_condensation_ground)
 
-_ground_monolevel_layers(mp::ModelParameters) = mp.lower_boundary === :debris ?
-    (GROUND_MONOLEVEL_LAYERS..., DEBRIS_MONOLEVEL_LAYERS...) : GROUND_MONOLEVEL_LAYERS
+_ground_monolevel_layers(mp::ModelParameters) =
+    mp.lower_boundary === :prescribed ? PRESCRIBED_MONOLEVEL_LAYERS :
+    mp.lower_boundary === :debris ? (GROUND_MONOLEVEL_LAYERS..., DEBRIS_MONOLEVEL_LAYERS...) :
+    GROUND_MONOLEVEL_LAYERS
 
 """
     _gemb_ground(profile, climate_forcing, mp, model_parameters; verbose, thermal_workspace,
@@ -51,17 +53,26 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
     model_parameters::ModelParameters; verbose::Bool, thermal_workspace::ThermalWorkspace,
     column_workspace::ColumnWorkspace)
 
+    prescribed = mp.lower_boundary === :prescribed
+    debris = mp.lower_boundary === :debris
     haskey(profile, :material) || error("gemb: lower_boundary = :$(mp.lower_boundary) needs a profile with a " *
         "`material` layer; build it with `initialize_profile(mp, cf)` under that setting")
-    g = column_below_snow(mp)
+    g = prescribed ? _no_ground(mp) : column_below_snow(mp)
     full = NamedTuple(l => Vector{Float64}(parent(profile[l])) for l in GROUND_PROFILE_LAYERS)
     length(full.dz) == ground_snow_slots(mp) + length(g.dz) || error("gemb: the profile has " *
-        "$(length(full.dz)) rows; a ground column of these parameters has " *
-        "$(ground_snow_slots(mp) + length(g.dz))")
+        "$(length(full.dz)) rows; a $(prescribed ? "prescribed-base" : "ground") column of these " *
+        "parameters has $(ground_snow_slots(mp) + length(g.dz))")
     snow, temperature_ground, water_ground = _ground_state_split(full, g)
-    abs(temperature_ground[end] - mp.ground_temperature_deep) <= T_TOLERANCE || error("gemb: " *
-        "the profile's bottom ground cell is at $(temperature_ground[end]) K, but " *
-        "ground_temperature_deep is $(mp.ground_temperature_deep) K")
+    if prescribed
+        T_base = parent(climate_forcing.temperature_ground)
+        i_bad = findfirst(!isfinite, T_base)
+        i_bad === nothing || error("gemb: lower_boundary = :prescribed needs the forcing layer " *
+            "temperature_ground at every step; it is $(T_base[i_bad]) at step $(i_bad)")
+    else
+        abs(temperature_ground[end] - mp.ground_temperature_deep) <= T_TOLERANCE || error("gemb: " *
+            "the profile's bottom ground cell is at $(temperature_ground[end]) K, but " *
+            "ground_temperature_deep is $(mp.ground_temperature_deep) K")
+    end
 
     times = Vector{DateTime}(dims(climate_forcing.temperature_air, Ti).val)
     dt_f = Float64(climate_forcing.time_step)
@@ -89,13 +100,19 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         cf.black_carbon_ice, cf.cloud_optical_thickness, cf.solar_zenith_angle,
         cf.shortwave_downward_diffuse, cf.cloud_fraction, cf.snow_drift, cf.snowfall_fraction,
         cf.albedo_observed, cf.albedo_observed_white_sky)
-    debris = mp.lower_boundary === :debris
-    sums = Dict(k => 0.0 for k in (:melt, :runoff, :refreeze, :evaporation_condensation,
-        :shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal,
+    # Interval sums written at each output time; the column-specific ones are `heat_flux_ground`
+    # (soil and debris), the debris terms, and the prescribed base temperature.
+    sum_keys = (:melt, :runoff, :refreeze, :evaporation_condensation, :shortwave_net,
+        :longwave_net, :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal,
         :albedo_broadband, :blowing_snow, :temperature_air, :precipitation, :rain,
-        :heat_flux_ground, (debris ? DEBRIS_MONOLEVEL_LAYERS : ())...))
+        (prescribed ? (:temperature_base,) : (:heat_flux_ground,))...,
+        (debris ? DEBRIS_MONOLEVEL_LAYERS : ())...)
+    sums = Dict(k => 0.0 for k in sum_keys)
     mean_layers = (:shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent,
-        :heat_flux_basal, :albedo_broadband, :temperature_air, :heat_flux_ground)
+        :heat_flux_basal, :albedo_broadband, :temperature_air, :heat_flux_ground, :temperature_base)
+    step_sums = (:melt, :runoff, :refreeze, :evaporation_condensation, :shortwave_net,
+        :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal, :albedo_broadband, :rain,
+        (prescribed ? () : (:heat_flux_ground,))...)
     max_percolation = 0.0
     count = 0
     oi = 0
@@ -108,12 +125,21 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
             cf.temperature_observation_height, cf.wind_observation_height, f[8][i], f[9][i],
             f[10][i], f[11][i], f[12][i], f[13][i], cf.accumulation_mean,
             cf.temperature_air_effective, f[14][i], f[15][i], f[16][i], f[17][i])
-        snow, temperature_ground, water_ground, flux = gemb_core_ground(snow, temperature_ground,
-            water_ground, g, cfs, model_parameters, verbose; thermal_workspace, column_workspace)
+        if prescribed
+            snow, flux = gemb_core_prescribed(snow, T_base[i], cfs, model_parameters, verbose;
+                thermal_workspace, column_workspace)
+            # The base is an argument of the step, not a cell: within a step it is this step's
+            # prescribed value, and it changes only between steps.
+            flux.temperature_base === T_base[i] || error("gemb: step $(i) ran on a base of " *
+                "$(flux.temperature_base) K, not its prescribed $(T_base[i]) K")
+            sums[:temperature_base] += T_base[i]
+        else
+            snow, temperature_ground, water_ground, flux = gemb_core_ground(snow,
+                temperature_ground, water_ground, g, cfs, model_parameters, verbose;
+                thermal_workspace, column_workspace)
+        end
 
-        for k in (:melt, :runoff, :refreeze, :evaporation_condensation, :shortwave_net,
-                  :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal, :albedo_broadband,
-                  :rain, :heat_flux_ground)
+        for k in step_sums
             sums[k] += getfield(flux, k)
         end
         sums[:longwave_net] += cfs.longwave_downward - flux.longwave_upward
@@ -128,12 +154,12 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         max_percolation = max(max_percolation, flux.percolation_depth)
         count += 1
         run_in += cfs.precipitation + (flux.evaporation_condensation -
-                  flux.evaporation_condensation_ground) + flux.mass_blowing_snow - flux.runoff +
-                  flux.mass_added
+                  flux.evaporation_condensation_ground) + flux.mass_blowing_snow - flux.runoff
+        prescribed || (run_in += flux.mass_added)
 
         if times[i] in output_times
             oi += 1
-            for k in keys(sums)
+            for k in sum_keys
                 parent(output[k])[oi] = k in mean_layers ? sums[k] / count : sums[k]
                 sums[k] = 0.0
             end
@@ -142,10 +168,12 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
             parent(output[:ice_slab_depth])[oi] = flux.ice_slab_depth
             parent(output[:snow_depth])[oi] = sum(snow.dz)
             parent(output[:snow_water_equivalent])[oi] = column_mass(snow)
-            for (k, d) in zip((:soil_temperature_005, :soil_temperature_010,
-                    :soil_temperature_020, :soil_temperature_050, :soil_temperature_100),
-                    GROUND_OUTPUT_DEPTHS)
-                parent(output[k])[oi] = ground_soil_temperature(temperature_ground, g, d)
+            if !prescribed
+                for (k, d) in zip((:soil_temperature_005, :soil_temperature_010,
+                        :soil_temperature_020, :soil_temperature_050, :soil_temperature_100),
+                        GROUND_OUTPUT_DEPTHS)
+                    parent(output[k])[oi] = ground_soil_temperature(temperature_ground, g, d)
+                end
             end
             col = _ground_state_vectors(mp, g, snow.temperature, snow.dz, snow.density,
                 snow.water, snow.grain_radius, snow.grain_dendricity, snow.grain_sphericity,
@@ -161,8 +189,8 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
     if verbose
         residual = column_mass(snow) - run_mass_initial - run_in
         tol = max(1e-6, 1e-9 * (abs(run_in) + run_mass_initial))
-        abs(residual) > tol && error("gemb: whole-run mass budget of the snow over the ground " *
-                                     "does not close: residual = $(residual) kg m-2")
+        abs(residual) > tol && error("gemb: whole-run mass budget of the snow over the " *
+            "$(prescribed ? "prescribed base" : "ground") does not close: residual = $(residual) kg m-2")
     end
     return output
 end
