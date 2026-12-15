@@ -98,13 +98,11 @@ struct _GroundNodes
 end
 
 # Temperature of cell `i` of the combined column from its enthalpy `H`: snow cells `1:ns` through
-# GEMB's dry and wet-cell maps, ground nodes through `ground_state`.
+# the glacier solver's map ([`_cell_temperature`](@ref), with the cached reciprocal `M_inv` of the
+# mass times `enthalpy_temperature_scale`), ground nodes through `ground_state`.
 @inline function _combined_cell_temperature(mp::ModelParameters, gn::_GroundNodes, ns::Int,
-    i::Int, H::Float64, M::Vector{Float64}, W::Vector{Float64})
-    if i <= ns
-        return W[i] > 0.0 ? _wet_cell_temperature(mp, H, M[i], W[i]) :
-               temperature_from_specific_enthalpy(mp, H / M[i])
-    end
+    i::Int, H::Float64, M::Vector{Float64}, W::Vector{Float64}, M_inv::Vector{Float64})
+    i <= ns && return _cell_temperature(mp, H, M_inv[i], M[i], W[i])
     j = i - ns
     return ground_state(mp, gn.Cs[j], gn.W[j], H)[1]
 end
@@ -167,6 +165,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         "shortwave_flux has $(length(shortwave_flux)) cells, the column $(m)"))
 
     M = zeros(m)                        # snow matrix mass [kg m-2]
+    M_inv = zeros(m)                    # 1 / (snow mass * enthalpy scale), as the glacier solver
     W = zeros(m)                        # snow pore water [kg m-2]
     H = Vector{Float64}(undef, m)       # cell enthalpy [J m-2]
     K = Vector{Float64}(undef, m)
@@ -174,11 +173,13 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
     Cmin = Vector{Float64}(undef, m)    # sensible heat capacity for the stability bound [J m-2 K-1]
     T = Vector{Float64}(undef, m)       # surface-cell temperature lives in T[1]
     h_water = specific_enthalpy_water(mp)
+    h_scale = enthalpy_temperature_scale(mp)
 
     if ns > 0
         K_snow = thermal_conductivity(temperature, density, mp)
         for i in 1:ns
             M[i] = density[i] * dz[i]
+            M_inv[i] = 1.0 / (M[i] * h_scale)
             W[i] = water[i]
             H[i] = M[i] * specific_enthalpy(mp, temperature[i]) + water[i] * h_water
             K[i] = K_snow[i]
@@ -204,14 +205,20 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         T[1] = _wet_cell_temperature(mp, H[1], M[1], W[1])
     end
 
+    R = Vector{Float64}(undef, m - 1)   # face resistance [m2 K W-1]
     G = Vector{Float64}(undef, m - 1)   # face conductance [W m-2 K-1]
     i_surface = gn.surface_node == 0 ? 0 : ns + gn.surface_node
     for i in 1:m-1
         # Node-to-face distances: half a cell, but none above the node of `i_surface` and the
-        # whole cell below it.
-        up = (i == i_surface ? dzc[i] : dzc[i] / 2) / K[i]
-        dn = i + 1 == i_surface ? 0.0 : dzc[i+1] / (2 * K[i+1])
-        G[i] = 1.0 / (up + dn)
+        # whole cell below it. Elsewhere the sum is written as the glacier solver writes it.
+        if i == i_surface || i + 1 == i_surface
+            up = (i == i_surface ? dzc[i] : dzc[i] / 2) / K[i]
+            dn = i + 1 == i_surface ? 0.0 : dzc[i+1] / (2 * K[i+1])
+            R[i] = up + dn
+        else
+            R[i] = dzc[i+1] / (2 * K[i+1]) + dzc[i] / (2 * K[i])
+        end
+        G[i] = 1.0 / R[i]
     end
 
     # Stability: diffusion over cells 1 … m-1, and the surface relaxation bound.
@@ -235,7 +242,8 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
     Q_sw = [shortwave_flux[i] * dt for i in 1:m]
     Q_sw[m-1] += Q_sw[m]
     Q_sw[m] = 0.0
-    A = G .* dt
+    # The face conductance times `dt` as the glacier solver forms it: `dt` over the resistance.
+    A = dt ./ R
     longwave_downward = cfs.longwave_downward * dt
 
     lw_cum = 0.0; shf_cum = 0.0; lhf_cum = 0.0; basal_cum = 0.0; ground_cum = 0.0
@@ -257,7 +265,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         Λ = dlw + dshf + dlhf
         if Λ < 0.0
             F1 = m == 2 ? A[1] * (T_bottom - (ns == 1 ? min(T1_0, CtoK) : T1_0)) :
-                 A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W) - T1_0)
+                 A[1] * (_combined_cell_temperature(mp, gn, ns, 2, H[2], M, W, M_inv) - T1_0)
             Q0 = longwave_downward + (lw_up + shf + lhf) * dt
             ΔT1 = (Q_sw[1] + Q0 + F1) / (C1 - Λ * dt)
             lw_up += dlw * ΔT1
@@ -273,7 +281,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         Q_surface = longwave_downward + lw_up * dt + (shf + lhf) * dt
 
         for i in 1:m-1
-            T_pre[i] = _combined_cell_temperature(mp, gn, ns, i, H[i], M, W)
+            T_pre[i] = _combined_cell_temperature(mp, gn, ns, i, H[i], M, W, M_inv)
         end
         H[1] += Q_sw[1] + Q_surface
         ns == 0 && (ground_cum -= Q_sw[1] + Q_surface)
@@ -291,7 +299,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         basal_cum += F_basal
         H[m-1] += F_basal - F_prev
 
-        T[1] = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W)
+        T[1] = _combined_cell_temperature(mp, gn, ns, 1, H[1], M, W, M_inv)
         if emissivity_melt_switch
             emissivity = T[1] < (CtoK - T_MELT_SWITCH_TOLERANCE) ? mp.emissivity :
                          mp.emissivity_grain_radius_large
@@ -303,7 +311,7 @@ function _thermal_solve_ground!(temperature::Vector{Float64}, dz::Vector{Float64
         if water[i] > 0.0
             _wet_cell_handoff!(mp, temperature, dz, density, water, refrozen, i, H[i], M[i])
         else
-            temperature[i] = temperature_from_specific_enthalpy(mp, H[i] / M[i])
+            temperature[i] = temperature_from_scaled_enthalpy(mp, H[i] * M_inv[i])
         end
     end
     for j in 1:ng-1
