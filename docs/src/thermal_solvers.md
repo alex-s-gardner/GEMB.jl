@@ -22,6 +22,25 @@ pinned to. This page is the measured record behind that choice: which scheme to 
 the implicit path costs, and which optimizations of it were tried and rejected. The schemes'
 algebra and invariants are documented on the two `GEMB._thermal_solve!` methods.
 
+## One explicit solver for every lower boundary
+
+`ExplicitThermal` is one finite-volume solver, `_thermal_solve_ground!`, for all four
+`lower_boundary` values. The column it advances is the snow cells over a list of nodes below them
+(`_GroundNodes`), and the boundaries differ only in that list:
+
+| `lower_boundary` | Nodes below the snow |
+|---|---|
+| `:ice` | one reservoir node, the deepest model cell, held at its temperature |
+| `:ground` | the 10 m soil column over a reservoir at `ground_temperature_deep` |
+| `:debris` | the debris cells and glacier ice over a reservoir at `ground_temperature_deep` |
+| `:prescribed` | one reservoir node at the forcing's `temperature_ground` |
+
+Every face between two cells has resistance `dz₁/(2K₁) + dz₂/(2K₂)`. The snow side of a face
+between snow and soil, debris or a prescribed reservoir is taken at no more than 273.15 K; the
+glacier face between firn and ice is not capped. Each run is driven by `gemb` through one of two
+drivers, the glacier column or the snow-over-a-substrate column, which share this solver.
+`ImplicitThermal` remains a glacier-only scheme.
+
 ## Which to use
 
 Use the default `ExplicitThermal` unless the column develops a cell thin enough to dominate the

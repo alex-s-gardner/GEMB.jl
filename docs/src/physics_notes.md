@@ -570,6 +570,9 @@ deepest cell held at `ground_temperature_deep`, snow-free ground at `ground_albe
 leaving the snow base as runoff, and a variable snow cell count in fixed snow slots; spun up by
 `gemb_spinup_ground` on the mean ground temperature.
 
+All four lower boundaries are advanced by the same explicit thermal solver; they differ only in
+the nodes below the snow (see [Thermal solvers](@ref)).
+
 **Snow-free ground surface fluxes (`:ground` only).** The turbulent transfer over snow-free
 ground uses the wind `√(U² + w*²)` with the free-convection velocity `w*` of Beljaars (1995)
 (ECMWF IFS eqs. 3.17-3.18, `z_i` = 1000 m), so a calm sunlit hour still loses heat to the air;

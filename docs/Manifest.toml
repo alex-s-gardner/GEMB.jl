@@ -257,9 +257,9 @@ weakdeps = ["StaticArrays"]
 
 [[deps.GEMB]]
 deps = ["DataInterpolations", "Dates", "DimensionalData", "FillArrays", "Statistics"]
-path = "/Users/gardnera/Documents/GitHub/GEMB.jl"
+path = ".."
 uuid = "658e70de-abe2-4db6-8b40-f6dcda98d853"
-version = "1.9.10"
+version = "1.28.0"
 
     [deps.GEMB.extensions]
     GEMBMakieExt = "Makie"
