@@ -105,7 +105,7 @@ function initialize_profile(mp::ModelParameters, cf::ClimateForcing;
         "depth_minimum must be in [0, column_depth_max = $(mp.column_depth_max)] m, got $(depth_minimum)"))
 
     # The ground column is set by its parameters alone: no snow, soil at the deep temperature.
-    if mp.lower_boundary === :ground || mp.lower_boundary === :debris
+    if _has_ground_column(mp)
         (constant_density || constant_temperature) && throw(ArgumentError(
             "constant_density and constant_temperature do not apply under lower_boundary = :$(mp.lower_boundary)"))
         return initialize_profile_ground(mp)

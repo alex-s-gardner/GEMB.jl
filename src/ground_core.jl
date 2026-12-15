@@ -179,15 +179,15 @@ end
 
 """
     _drain_ice_melt!(H_ground, temperature_ground, water_ground, g, mp)
-        -> (melt_ice, mass_added, E_added)
+        -> (melt_ice, E_added)
 
 Remove the melt water of every ice cell of `g` above the bottom one, which holds no melt since it
 is at its fixed temperature: the liquid `L` [kg m-2] of a cell on its melting plateau leaves as
 melt, at the enthalpy of water at 273.15 K, and the same mass of ice at 273.15 K replaces it from
 below, so the cell keeps its ice and returns to the bottom of its plateau. The ice surface thus
 stays at the base of the debris, as the fixed window of a glacier column does with
-[`trim_bottom!`](@ref). Returns the melt, the replacing mass (equal to it) and the enthalpy
-[J m-2] that mass brings, `mass_added · specific_enthalpy(mp, 273.15)`.
+[`trim_bottom!`](@ref). Returns the melt [kg m-2], which is also the mass of ice that replaces
+it, and the enthalpy [J m-2] that ice brings, `melt_ice · specific_enthalpy(mp, 273.15)`.
 """
 function _drain_ice_melt!(H_ground::Vector{Float64}, temperature_ground::Vector{Float64},
     water_ground::Vector{Float64}, g::GroundColumn, mp::ModelParameters)
@@ -201,7 +201,7 @@ function _drain_ice_melt!(H_ground::Vector{Float64}, temperature_ground::Vector{
         temperature_ground[j] = CtoK
         water_ground[j] = 0.0
     end
-    return melt_ice, melt_ice, melt_ice * specific_enthalpy(mp, CtoK)
+    return melt_ice, melt_ice * specific_enthalpy(mp, CtoK)
 end
 
 """
@@ -318,8 +318,7 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         H_ground[1] += dz[1] * density[1] * specific_enthalpy(mp, temperature[1]) +
                        water[1] * h_water
     end
-    gn = _GroundNodes(Cs, Wn, H_ground, K, g.dz, T_bottom,
-        something(findfirst(==(MATERIAL_ICE), g.material), 0))
+    gn = _GroundNodes(Cs, Wn, H_ground, K, g.dz, T_bottom, g.ice_top)
 
     density_air = air_density(cfs.pressure_air, cfs.temperature_air)
     z0 = ns > 0 ? surface_roughness(mp, density[1], water[1]) : mp.ground_roughness
@@ -385,8 +384,8 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         temperature_ground[1], water_ground[1] = ground_state(mp, g.C_solid[1],
             g.water_total[1], H_ground[1])
     end
-    melt_ice, mass_added, E_added = _drain_ice_melt!(H_ground, temperature_ground,
-        water_ground, g, mp)
+    melt_ice, E_added = _drain_ice_melt!(H_ground, temperature_ground, water_ground, g, mp)
+    mass_added = melt_ice
     melt += melt_ice; runoff += melt_ice
 
     temperature_ground[ng] == T_bottom || error("gemb_core_ground: the bottom ground cell's " *

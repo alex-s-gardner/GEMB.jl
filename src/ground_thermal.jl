@@ -83,10 +83,10 @@ The ground half of the thermal solve: per node the solids heat capacity `Cs` [J 
 freezable water `W` [kg m-2] (the pore water, plus the snow lumped into the top node, see
 [`gemb_core_ground`](@ref)), the enthalpy `H` [J m-2] (advanced in place), the conductivity `K`
 [W m-1 K-1] and the thickness `dz` [m]. The last node is the Dirichlet reservoir at `T_bottom`.
+`surface_node` is the ground cell whose node lies at its upper face rather than its center, or 0
+for none: the top ice cell under debris, whose melting point is reached at the debris–ice
+interface.
 """
-# `surface_node` is the ground cell whose node lies at its upper face rather than its center, or
-# 0 for none: the top ice cell under debris, whose melting point is reached at the debris–ice
-# interface.
 struct _GroundNodes
     Cs::Vector{Float64}
     W::Vector{Float64}
@@ -96,7 +96,6 @@ struct _GroundNodes
     T_bottom::Float64
     surface_node::Int
 end
-_GroundNodes(Cs, W, H, K, dz, T_bottom) = _GroundNodes(Cs, W, H, K, dz, T_bottom, 0)
 
 # Temperature of cell `i` of the combined column from its enthalpy `H`: snow cells `1:ns` through
 # GEMB's dry and wet-cell maps, ground nodes through `ground_state`.

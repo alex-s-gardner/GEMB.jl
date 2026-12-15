@@ -64,8 +64,9 @@ surface first. Per cell: thickness `dz` [m], solids heat capacity per unit area
 density `density_solid` [kg m-3], solids and dry conductivities [W m-1 K-1], degree of
 saturation and porosity, and the `material` code of the cell. A soil column repeats one material
 over every cell ([`ground_column`](@ref)); a debris column stacks debris over ice
-([`debris_column`](@ref)). An ice cell is a cell of porosity 1 and no solids whose pore water is
-the ice itself. Holds no state that changes during a run.
+([`debris_column`](@ref)). An ice cell has no solids, and its pore water is the ice itself.
+`ice_top` is the first ice cell, the one at the debris–ice interface, or 0 in a column without
+ice. Holds no state that changes during a run.
 """
 struct GroundColumn
     dz::Vector{Float64}
@@ -77,6 +78,7 @@ struct GroundColumn
     saturation::Vector{Float64}    # degree of saturation θ/φ
     porosity::Vector{Float64}
     material::Vector{Float64}
+    ice_top::Int
 end
 
 """
@@ -113,7 +115,7 @@ function ground_column(mp::ModelParameters, dz::AbstractVector{<:Real})
     return GroundColumn(dzv, C_solid, water_total, fill(mp.ground_solid_density, n),
         fill(mp.ground_solid_conductivity, n),
         fill(ground_dry_conductivity(φ, mp.ground_solid_density), n), fill(θ / φ, n), fill(φ, n),
-        fill(MATERIAL_GROUND, n))
+        fill(MATERIAL_GROUND, n), 0)
 end
 
 # Thickness bounds of the debris cells [m]: the top `DEBRIS_TOP_DEPTH` of the layer is resolved at
@@ -188,7 +190,7 @@ function debris_column(mp::ModelParameters)
         vcat(fill(k, nd), zeros(ni)),
         vcat(fill(k, nd), fill(GROUND_CONDUCTIVITY_ICE, ni)),
         vcat(fill(θ / φ, nd), ones(ni)), vcat(fill(φ, nd), ones(ni)),
-        vcat(fill(MATERIAL_DEBRIS, nd), fill(MATERIAL_ICE, ni)))
+        vcat(fill(MATERIAL_DEBRIS, nd), fill(MATERIAL_ICE, ni)), nd + 1)
 end
 
 """
@@ -225,7 +227,7 @@ conducts at its fixed bulk conductivity, held in `g.conductivity_dry`.
 @inline function ground_conductivity(g::GroundColumn, j::Int, liquid::Float64, total::Float64)
     g.material[j] == MATERIAL_DEBRIS && return g.conductivity_dry[j]
     # An ice cell (no solids) conducts as ice, or as water once melted.
-    g.porosity[j] >= 1.0 && return total > 0.0 && liquid >= total ? GROUND_CONDUCTIVITY_WATER :
+    g.material[j] == MATERIAL_ICE && return total > 0.0 && liquid >= total ? GROUND_CONDUCTIVITY_WATER :
                                    GROUND_CONDUCTIVITY_ICE
     total > 0.0 || return g.conductivity_dry[j]
     f = clamp(1.0 - liquid / total, 0.0, 1.0)

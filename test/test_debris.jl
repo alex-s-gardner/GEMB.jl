@@ -58,15 +58,14 @@ end
     melt_last = 0.0
     for step in 1:24*20
         K = [GEMB.ground_conductivity(g, j, L[j], g.water_total[j]) for j in 1:ng]
-        gn = GEMB._GroundNodes(copy(g.C_solid), copy(g.water_total), H, K, g.dz, CtoK, nd + 1)
+        gn = GEMB._GroundNodes(copy(g.C_solid), copy(g.water_total), H, K, g.dz, CtoK, g.ice_top)
         swf = zeros(ng); swf[1] = F
         GEMB._thermal_solve_ground!(Float64[], Float64[], Float64[], Float64[], gn, swf, sfc,
             0.0, false, 1.0, cfs, mp)
         for j in 1:ng-1
             T[j], L[j] = GEMB.ground_state(mp, g.C_solid[j], g.water_total[j], H[j])
         end
-        melt_last, mass_added, E_added = GEMB._drain_ice_melt!(H, T, L, g, mp)
-        @test mass_added == melt_last
+        melt_last, E_added = GEMB._drain_ice_melt!(H, T, L, g, mp)
         @test E_added ≈ melt_last * GEMB.specific_enthalpy(mp, CtoK)
     end
     @test melt_last ≈ F * dt / LF rtol = 0.01

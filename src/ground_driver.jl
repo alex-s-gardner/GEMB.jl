@@ -51,7 +51,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
     model_parameters::ModelParameters; verbose::Bool, thermal_workspace::ThermalWorkspace,
     column_workspace::ColumnWorkspace)
 
-    haskey(profile, :material) || error("gemb: lower_boundary = :ground needs a profile with a " *
+    haskey(profile, :material) || error("gemb: lower_boundary = :$(mp.lower_boundary) needs a profile with a " *
         "`material` layer; build it with `initialize_profile(mp, cf)` under that setting")
     g = column_below_snow(mp)
     full = NamedTuple(l => Vector{Float64}(parent(profile[l])) for l in GROUND_PROFILE_LAYERS)
@@ -89,11 +89,11 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         cf.black_carbon_ice, cf.cloud_optical_thickness, cf.solar_zenith_angle,
         cf.shortwave_downward_diffuse, cf.cloud_fraction, cf.snow_drift, cf.snowfall_fraction,
         cf.albedo_observed, cf.albedo_observed_white_sky)
+    debris = mp.lower_boundary === :debris
     sums = Dict(k => 0.0 for k in (:melt, :runoff, :refreeze, :evaporation_condensation,
         :shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent, :heat_flux_basal,
         :albedo_broadband, :blowing_snow, :temperature_air, :precipitation, :rain,
-        :heat_flux_ground, :melt_ice, :ice_flux, :evaporation_condensation_ground))
-    debris = mp.lower_boundary === :debris
+        :heat_flux_ground, (debris ? DEBRIS_MONOLEVEL_LAYERS : ())...))
     mean_layers = (:shortwave_net, :longwave_net, :heat_flux_sensible, :heat_flux_latent,
         :heat_flux_basal, :albedo_broadband, :temperature_air, :heat_flux_ground)
     max_percolation = 0.0
@@ -118,9 +118,11 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         end
         sums[:longwave_net] += cfs.longwave_downward - flux.longwave_upward
         sums[:blowing_snow] += flux.mass_blowing_snow
-        sums[:melt_ice] += flux.melt_ice
-        sums[:ice_flux] += flux.mass_added / mp.density_ice
-        sums[:evaporation_condensation_ground] += flux.evaporation_condensation_ground
+        if debris
+            sums[:melt_ice] += flux.melt_ice
+            sums[:ice_flux] += flux.mass_added / mp.density_ice
+            sums[:evaporation_condensation_ground] += flux.evaporation_condensation_ground
+        end
         sums[:temperature_air] += cfs.temperature_air
         sums[:precipitation] += cfs.precipitation
         max_percolation = max(max_percolation, flux.percolation_depth)
@@ -132,8 +134,7 @@ function _gemb_ground(profile::DimStack, climate_forcing::ClimateForcing, mp::Mo
         if times[i] in output_times
             oi += 1
             for k in keys(sums)
-                (debris || !(k in DEBRIS_MONOLEVEL_LAYERS)) &&
-                    (parent(output[k])[oi] = k in mean_layers ? sums[k] / count : sums[k])
+                parent(output[k])[oi] = k in mean_layers ? sums[k] / count : sums[k]
                 sums[k] = 0.0
             end
             parent(output[:percolation_depth])[oi] = max_percolation
@@ -177,7 +178,7 @@ function ground_mean_temperature(profile::DimStack)
     mat = parent(profile[:material]); dz = parent(profile[:dz]); T = parent(profile[:temperature])
     s = 0.0; z = 0.0
     for i in eachindex(mat)
-        mat[i] in (MATERIAL_GROUND, MATERIAL_DEBRIS, MATERIAL_ICE) || continue
+        mat[i] in (MATERIAL_SNOW, MATERIAL_EMPTY) && continue
         s += T[i] * dz[i]; z += dz[i]
     end
     return s / z
