@@ -544,3 +544,11 @@ const SPINUP_DRIFT_FAC_PER_YEAR = 0.01
 const SPINUP_DRIFT_FAC_PER_YEAR_MIN = 1.0e-4
 const SPINUP_DRIFT_FAC_BURIAL_FRACTION = 0.02
 const SPINUP_SIMULATION_YEARS_MAXIMUM = 5000
+# Largest residual [K] between the base temperature and the cycle-mean temperature at the bottom of the active
+# layer that a `base_temperature = :zero_flux` spinup may still carry in each of its last `drift_window` cycles.
+const SPINUP_BASE_TEMPERATURE_TOLERANCE = 0.05
+# Depth [m] below the deepest percolation of a cycle at which a `base_temperature = :zero_flux` spinup takes the
+# active layer to end.
+const SPINUP_BASE_ACTIVE_MARGIN = 1.0
+# Largest secant step of a `base_temperature = :zero_flux` spinup, as a multiple of the cycle's residual.
+const SPINUP_BASE_SECANT_LIMIT = 4.0
