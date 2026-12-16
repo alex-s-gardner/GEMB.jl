@@ -826,3 +826,27 @@ end
         end
     end
 end
+
+# Superimposed ice: water reaching cold impermeable ice refreezes onto it up to the ice's cold
+# content, conserving mass and enthalpy (`verbose = true` checks both); without the option the water
+# runs off.
+@testset "Superimposed ice on cold impermeable ice" begin
+    n = 4
+    temperature = [GEMB.CtoK, 258.0, 258.0, 258.0]       # a wet top layer over cold ice
+    dz = [0.05, 0.2, 0.5, 1.0]
+    density = [400.0, 900.0, 917.0, 917.0]
+    gr = fill(0.5, n); gd = zeros(n); gs = zeros(n); age = zeros(n); imp = zeros(n); impr = zeros(n)
+    run(si, w1) = GEMB.calculate_melt(copy(temperature), copy(dz), copy(density), [w1, 0.0, 0.0, 0.0], copy(gr),
+        copy(gd), copy(gs), copy(age), copy(imp), copy(impr), GEMB.ModelParameters(superimposed_ice = si), true)
+    off = run(false, 5.0); on = run(true, 5.0)
+    @test off[13] > 1.0                          # water beyond the top layer's retention runs off on the ice
+    @test on[13] < off[13]
+    @test on[14] - off[14] ≈ off[13] - on[13] rtol = 1e-10
+    @test on[1][2] > off[1][2]                   # the receiving ice warms by the latent heat
+    @test all(<=(GEMB.CtoK + 1e-9), on[1])
+    @test sum(on[2] .* on[3]) > sum(off[2] .* off[3])
+    # cold-content cap: water beyond what the cold ice can freeze still runs off
+    big_off = run(false, 60.0); big_on = run(true, 60.0)
+    @test big_on[13] > 0
+    @test big_on[14] - big_off[14] < big_off[13]
+end

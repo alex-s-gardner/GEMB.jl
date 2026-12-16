@@ -675,6 +675,9 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # models with the lowest firn-temperature error at the RetMIP ice-slab site KAN_U
     # (Vandecrux et al., 2020): `:ZuoOerlemans` by DMIHH, `:Darcy` by GEUS.
     runoff_method::Symbol = :instantaneous
+    # Water held up by an impermeable layer refreezes onto it, as superimposed ice, up to the layer's
+    # cold content, instead of running off at once. See `_superimpose!`.
+    superimposed_ice::Bool = false
     # Cap on how full a cell may get, as a fraction of its pore space. 1.0 permits full
     # saturation. Only read when `runoff_method !== :instantaneous`. See `pore_capacity`.
     pore_saturation_max::Float64 = 1.0
