@@ -140,12 +140,18 @@ _equal_cells(depth::Real, dz_max::Real) = (n = max(1, ceil(Int, depth / dz_max -
 Cell thicknesses of a debris layer `thickness` metres thick and of the `ice_depth` metres of ice
 below it, surface first. The debris is `DEBRIS_DZ_TOP` cells over its top `DEBRIS_TOP_DEPTH` and
 `DEBRIS_DZ_DEEP` cells below that; the ice is a `DEBRIS_ICE_DZ_TOP` cell, then cells growing by
-`DEBRIS_ICE_DZ_GROWTH`, the last ending at `ice_depth`. A layer thinner than one top cell is a single cell.
+`DEBRIS_ICE_DZ_GROWTH`, the last ending at `ice_depth`. A layer thinner than one top cell is a single cell, and
+no debris cell is thinner than the smaller of the layer and half a top cell.
 """
 function debris_grid(thickness::Real, ice_depth::Real)
-    top = min(Float64(thickness), DEBRIS_TOP_DEPTH)
-    dz_debris = _equal_cells(top, DEBRIS_DZ_TOP)
-    thickness > top + D_TOLERANCE && append!(dz_debris, _equal_cells(thickness - top, DEBRIS_DZ_DEEP))
+    # Debris less than half a top cell below `DEBRIS_TOP_DEPTH` is spread over the top cells
+    # instead of ending the layer as a sliver, whose stability bound would set the sub-step.
+    h = Float64(thickness)
+    dz_debris = if h < DEBRIS_TOP_DEPTH + DEBRIS_DZ_TOP / 2
+        _equal_cells(h, DEBRIS_DZ_TOP)
+    else
+        vcat(_equal_cells(DEBRIS_TOP_DEPTH, DEBRIS_DZ_TOP), _equal_cells(h - DEBRIS_TOP_DEPTH, DEBRIS_DZ_DEEP))
+    end
     dz_ice = [DEBRIS_ICE_DZ_TOP]
     z = DEBRIS_ICE_DZ_TOP
     d = DEBRIS_ICE_DZ_TOP

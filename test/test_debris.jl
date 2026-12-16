@@ -9,11 +9,13 @@ _debris_mp(; kw...) = GEMB.initialize_parameters(; lower_boundary=:debris,
     ground_temperature_deep=CtoK - 2, ground_albedo=0.15, kw...)
 
 @testset "debris: grid, column and validation" begin
-    for h in (0.005, 0.02, 0.05, 0.3, 2.0)
+    # Thicknesses just past the 0.1 m boundary of the 2 cm cells, where a remainder could be a sliver.
+    for h in (0.005, 0.02, 0.05, 0.1, 0.10015, 0.105, 0.1099, 0.11, 0.1101, 0.2001, 0.3, 2.0)
         dz_d, dz_i = GEMB.debris_grid(h, 10.0)
         @test sum(dz_d) ≈ h
         @test sum(dz_i) ≈ 10.0
         @test maximum(dz_d) <= 0.1 + 1e-12
+        @test minimum(dz_d) >= min(h, 0.01) - 1e-12
         @test dz_i[1] == GEMB.DEBRIS_ICE_DZ_TOP
         @test all(<=(0.02 + 1e-12), dz_d[cumsum(dz_d) .<= 0.1 + 1e-12])
     end
