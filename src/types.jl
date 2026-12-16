@@ -745,6 +745,11 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # hundreds of metres of solid ice. The depth actually chosen is `sum(profile[:dz])`,
     # which is what stays fixed for the run — nothing downstream reads this field.
     column_depth_max::Float64 = 250.0
+    # Floor on the climate-derived column depth [m] (`_derive_column_depth`).
+    column_depth_min::Float64 = 0.0
+    # Lower boundary of the spin-up: `:fixed` holds the base at the first guess's temperature,
+    # `:zero_flux` moves it to the temperature at which no net heat crosses it. See `gemb_spinup`.
+    spinup_base_temperature::Symbol = :fixed
     column_zy::Float64 = 1.10
 
     # --- Ice Dynamics ---

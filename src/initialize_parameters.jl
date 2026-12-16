@@ -164,6 +164,8 @@ function validate_parameters(mp::ModelParameters)
     @assert 0 <= mp.column_dzmin <= 0.2
     @assert 0 <= mp.column_dzmax <= 0.2
     @assert 0 <= mp.column_depth_max <= 1000
+    @assert 0 <= mp.column_depth_min <= mp.column_depth_max "column_depth_min must be in [0, column_depth_max] (got $(mp.column_depth_min))"
+    @assert mp.spinup_base_temperature in (:fixed, :zero_flux) "spinup_base_temperature must be :fixed or :zero_flux (got :$(mp.spinup_base_temperature))"
     @assert 1 <= mp.column_zy <= 2
 
     # Ice dynamics. The bound is orders of magnitude above any real ice-sheet strain rate

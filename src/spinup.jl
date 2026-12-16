@@ -234,7 +234,7 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
                      drift_window::Int=SPINUP_DRIFT_WINDOW,
                      drift_window_closeoff_fraction::Union{Nothing,Real}=nothing,
                      require_convergence::Bool=false,
-                     base_temperature::Symbol=:fixed,
+                     base_temperature::Symbol=mp.spinup_base_temperature,
                      base_temperature_tolerance::Real=SPINUP_BASE_TEMPERATURE_TOLERANCE,
                      verbose::Bool=false,
                      thermal_workspace::ThermalWorkspace=ThermalWorkspace(),
