@@ -110,13 +110,19 @@ least-squares harmonic fit `T(t) = T̄ + A·cos(ωt − φ)`, which the marcher 
 the damped thermal wave.
 
 Melt depends on albedo, and albedo depends on the surface state melt helps
-determine. That fixed point is *solved*, not relaxed: `g(α) = α_target(α) − α` is
-monotone in `α`, so a secant iteration bracketed by `mp.albedo_ice` and
-`mp.albedo_snow` reaches `ALBEDO_FIXED_POINT_TOLERANCE` in about five passes, and
-`max_albedo_passes` is a backstop rather than the normal exit. (Plain
-under-relaxed iteration needed 16–25 passes on the same sites — enough to exceed
-any bounded budget and return an unconverged albedo without saying so.) Failure to
-converge warns.
+determine. That fixed point is *solved*, not relaxed: a secant iteration on
+`g(α) = α_target(α) − α`, started at `mp.albedo_snow` and bracketed by `mp.albedo_ice`,
+reaches `ALBEDO_FIXED_POINT_TOLERANCE` in about five passes where `g` has one root, and
+`max_albedo_passes` is a backstop rather than the normal exit. (Plain under-relaxed
+iteration needed 16–25 passes on the same sites — enough to exceed any bounded budget and
+return an unconverged albedo without saying so.)
+
+`g` need not be monotone. The feedback can hold a bright state with little melt and a dark
+state with much more, and at a cold site whose melt is well below its snowfall the blend can
+leave only the dark one: at five 5550–5950 m glacier bands in High Mountain Asia (−19 to
+−22 °C), the only root is α 0.51–0.64 with 1.7–3.8 m w.e. yr⁻¹ of melt, and `g` is
+negative at `mp.albedo_snow`. The iteration then stops at the snow end without
+converging and warns; that start is the bright state, and the spinup relaxes it.
 
 The albedo blend ([`_snow_cover_albedo`](@ref)) is continuous in the melt rate, so
 a site near `b = 0` does not flip between a snow and an ice albedo. Cost is a few
@@ -174,8 +180,9 @@ function initialize_climate_summary(cf::ClimateForcing, mp::ModelParameters;
     # --- melt: solve the albedo/melt fixed point ---
     #
     # Each pass costs a sweep of the forcing, so this is solved rather than
-    # relaxed. `g(α) = target(α) − α` is monotone and smooth, so a secant
-    # iteration bracketed by the ice and snow albedos converges in ~5 passes.
+    # relaxed. A secant iteration bracketed by the ice and snow albedos converges in
+    # ~5 passes where `g(α) = target(α) − α` has one root; see the docstring for sites
+    # where it has none near the snow end.
     # Under-relaxed fixed-point iteration needed 16–25 to reach the same root,
     # which silently exceeded any bounded pass budget.
     # Returns the residual alongside the melt and refreeze it was computed from, so
@@ -210,7 +217,8 @@ function initialize_climate_summary(cf::ClimateForcing, mp::ModelParameters;
     end
     if !converged
         @warn "initialize_climate_summary: albedo/melt fixed point did not converge; \
-               the initial guess may be inconsistent with the forcing." albedo residual = g1
+               the initial guess keeps the last iterate, which the spinup relaxes; the \
+               albedo/melt feedback can have no consistent state near the snow albedo." albedo residual = g1
     end
 
     # Net annual balance. Rain does **not** appear as a loss term: it is not part of
