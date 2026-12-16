@@ -234,6 +234,8 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
                      drift_window::Int=SPINUP_DRIFT_WINDOW,
                      drift_window_closeoff_fraction::Union{Nothing,Real}=nothing,
                      require_convergence::Bool=false,
+                     base_temperature::Symbol=:fixed,
+                     base_temperature_tolerance::Real=SPINUP_BASE_TEMPERATURE_TOLERANCE,
                      verbose::Bool=false,
                      thermal_workspace::ThermalWorkspace=ThermalWorkspace(),
                      column_workspace::ColumnWorkspace=ColumnWorkspace())
@@ -252,6 +254,11 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
             require_convergence, verbose, thermal_workspace, column_workspace)
     end
 
+    base_temperature in (:fixed, :zero_flux) || throw(ArgumentError(
+        "base_temperature must be :fixed or :zero_flux, got :$(base_temperature)"))
+    base_temperature_tolerance > 0 || throw(ArgumentError(
+        "base_temperature_tolerance must be positive, got $(base_temperature_tolerance)"))
+    adapting = base_temperature === :zero_flux
     years_per_cycle = _years_per_cycle(cf)
     years_per_cycle > 0 ||
         error("forcing has non-positive cycle length ($years_per_cycle yr); cannot size the spinup")
@@ -296,10 +303,11 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
                   "raise simulation_years_maximum to at least $(window * years_per_cycle) years")
     end
 
-    # Force output_frequency to :last for spinup efficiency
+    # Output only the end of each cycle, except under `base_temperature = :zero_flux`, which needs the
+    # cycle-mean temperature at depth and so the column at monthly intervals.
     mp_spinup = ModelParameters(;
         (field => getfield(mp, field) for field in fieldnames(ModelParameters) if field != :output_frequency)...,
-        output_frequency=:last
+        output_frequency=adapting ? :monthly : :last
     )
 
     current_profile = profile
@@ -322,14 +330,21 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
     # the forced `output_frequency=:last` each cycle is a single step, so the recompute is a
     # handful of scalar sums.
     smb_rate = NaN
+    # Under `base_temperature = :zero_flux`: each cycle's base temperature and the cycle-mean temperature
+    # just below the active layer it produced [K], and the magnitude of their difference.
+    base_history = Tuple{Float64,Float64}[]
+    base_steps = Float64[]
 
     for cycle in 1:max_iterations
         cycles_run = cycle
         out = gemb(current_profile, cf, mp_spinup; thermal_workspace, column_workspace)
         current_profile = gemb_profile(out)
         smb_rate = _cycle_smb_rate(out, cf, mp)
+        if adapting
+            push!(base_steps, _zero_flux_base_update!(current_profile, out, base_history, mp))
+        end
 
-        checking || continue
+        checking || adapting || continue
 
         # Guarded at the call site, not inside `_update!`: Julia evaluates arguments eagerly, so
         # an unguarded call would run the `firn_air_content` integral (and the density average) on
@@ -343,7 +358,9 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
         # Conjunctive across every requested criterion. Each reports `nothing` while it lacks
         # the cycles to judge, which is distinct from reporting "not converged": an unmet
         # criterion must not be able to pass by abstention, so a `nothing` blocks convergence.
-        if _is_satisfied(rho_track) && _is_satisfied(fac_track)
+        base_ok = !adapting || (length(base_steps) >= window &&
+                                all(<(base_temperature_tolerance), @view base_steps[end-window+1:end]))
+        if _is_satisfied(rho_track) && _is_satisfied(fac_track) && base_ok
             verbose && @info "gemb_spinup converged at cycle $cycle " *
                              "(Δρ = $(round(rho_track.final_delta, digits=4)) kg/m³, " *
                              "ρ drift = $(round(rho_track.final_drift, digits=6)) kg/m³/cycle, " *
@@ -356,7 +373,7 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
 
     @info "GEMB Spinup" climatology_window=(cf.climatology_window_start, cf.climatology_window_stop) cycles=cycles_run years_simulated=cycles_run*years_per_cycle converged=converged final_delta_density=rho_track.final_delta final_drift_density=rho_track.final_drift final_delta_fac=fac_track.final_delta final_drift_fac=fac_track.final_drift
 
-    if checking && !converged
+    if (checking || adapting) && !converged
         summary = "gemb_spinup did not converge in $(cycles_run) cycles " *
                   "($(cycles_run * years_per_cycle) simulated years): " *
                   "Δρ = $(rho_track.final_delta), ρ drift = $(rho_track.final_drift), " *
@@ -382,7 +399,81 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
             convergence_drift_fac / years_per_cycle),
         drift_window=window,
         drift_window_closeoff_fraction=drift_window_closeoff_fraction,
-        smb_rate=smb_rate)
+        smb_rate=smb_rate, base_temperature=base_temperature,
+        final_base_step=isempty(base_steps) ? NaN : base_steps[end])
+end
+
+"""
+    _zero_flux_base_update!(profile, out, history, mp) -> residual [K]
+
+Move the column below the active layer of `profile` toward the temperature that lets no net heat
+cross the base, given `out`, the output of the spinup cycle that produced `profile`.
+
+The active layer reaches `percolation_depth + SPINUP_BASE_ACTIVE_MARGIN`, the deepest percolation
+of the cycle plus a margin. Below it the column has no heat source, so in a steady state with no
+heat across the base its cycle-mean temperature is uniform, and equal to the cycle-mean
+temperature `T̄` at the bottom of the active layer. The residual `T̄ − T_base` measures how far the
+base is from that state, and is returned in magnitude.
+
+Every cell below the active layer is shifted by the change in the base temperature, which keeps the
+remnant of the annual wave there. After the first cycle the new base temperature is `T̄` itself. After that it is the secant root of the residual through the last two cycles,
+which the base reaches in a few cycles where `T̄` alone, held near the base by conduction, would
+approach it slowly. A secant step is used only when it moves the base the same way as `T̄` and
+no more than `SPINUP_BASE_SECANT_LIMIT` times as far, which keeps a noisy residual from throwing
+it. The base cannot exceed the melting point.
+
+`history` holds `(T_base, T̄)` for each cycle and is appended to.
+"""
+function _zero_flux_base_update!(profile::DimStack, out::DimStack, history::Vector{Tuple{Float64,Float64}},
+    mp::ModelParameters)
+    dz = parent(profile[:dz]); T = parent(profile[:temperature])
+    n = length(dz)
+    T_base = T[n]
+    percolation = maximum(x -> isfinite(x) ? x : 0.0, parent(out[:percolation_depth]))
+    z_active = percolation + SPINUP_BASE_ACTIVE_MARGIN
+    depth = -dz2z(dz)
+    k = findfirst(>=(z_active), depth)
+    (k === nothing || k >= n) && error("base_temperature = :zero_flux needs cells below the active layer, " *
+        "which reaches $(round(z_active, digits=1)) m in a column $(round(sum(dz), digits=1)) m deep; " *
+        "build the profile with a larger depth_minimum")
+    T_mean = _cycle_mean_temperature(out, z_active)
+    push!(history, (T_base, T_mean))
+    T_new = T_mean
+    if length(history) >= 2
+        (x1, g1), (x2, g2) = history[end-1], history[end]
+        r1, r2 = g1 - x1, g2 - x2
+        if r1 != r2
+            T_secant = x2 - r2 * (x2 - x1) / (r2 - r1)
+            step = T_secant - x2
+            (sign(step) == sign(r2) && abs(step) <= SPINUP_BASE_SECANT_LIMIT * abs(r2)) && (T_new = T_secant)
+        end
+    end
+    δ = T_new - T_base
+    for i in (k + 1):n
+        T[i] = min(T[i] + δ, CtoK)
+    end
+    return abs(T_mean - T_base)
+end
+
+# Mean over the output times of `out` of the temperature of the cell containing depth `z` [m]. Each
+# output column carries its own grid, so the cell is found per column.
+function _cycle_mean_temperature(out::DimStack, z::Real)
+    T = parent(out[:temperature]); dz = parent(out[:dz])
+    total = 0.0; count = 0
+    for j in axes(T, 2)
+        top = 0.0
+        for i in axes(T, 1)
+            d = dz[i, j]
+            isfinite(d) || break
+            if top + d >= z
+                total += T[i, j]; count += 1
+                break
+            end
+            top += d
+        end
+    end
+    count > 0 || error("no output column of the cycle reaches $(z) m")
+    return total / count
 end
 
 # The drift window under `drift_window_closeoff_fraction` (see `gemb_spinup`): `fraction` of the
@@ -483,7 +574,7 @@ function _attach_spinup_provenance(profile::DimStack, cf::ClimateForcing;
         simulation_years_maximum=NaN, years_per_cycle=NaN,
         final_delta_fac=NaN, final_drift_fac=NaN,
         convergence_delta_fac=nothing, convergence_drift_fac=nothing,
-        convergence_drift_fac_per_year=nothing)
+        convergence_drift_fac_per_year=nothing, base_temperature=:fixed, final_base_step=NaN)
     cf_meta = DD.metadata(cf)
     _cf(key) = haskey(cf_meta, key) ? cf_meta[key] : nothing
     prov = (
@@ -512,6 +603,11 @@ function _attach_spinup_provenance(profile::DimStack, cf::ClimateForcing;
         # Equilibrated mean surface mass balance [m of ice per year], positive under accumulation.
         # Read by `plot_output`'s detrended height axis; `NaN` when undeterminable.
         spinup_smb_rate = smb_rate,
+        # `:fixed` holds the base at its initial temperature. `:zero_flux` sets the column below the
+        # active layer each cycle toward the state with no net heat across the base, and
+        # `spinup_final_base_step` [K] is the last cycle's residual from that state.
+        spinup_base_temperature = base_temperature,
+        spinup_final_base_step = final_base_step,
         climatology_window_start = _cf(:climatology_window_start),
         climatology_window_stop = _cf(:climatology_window_stop),
         climatology_n_years = _cf(:climatology_n_years),
