@@ -886,9 +886,11 @@ end
         @test abs(sum(parent(o[:heat_flux_basal])) / length(parent(o[:heat_flux_basal]))) < 0.02
     end
     @test abs(finals[1] - finals[2]) < 0.1
-    # The column must reach below the active layer.
+    # Meltwater reaching the bottom of the column: the base takes the cycle-mean temperature of the bottom cell.
     o = gemb(p0, cf, initialize_parameters(; output_frequency = :monthly))
     parent(o[:percolation_depth]) .= sum(parent(p0[:dz]))
-    @test_throws "needs cells below the active layer" GEMB._zero_flux_base_update!(deepcopy(p0), o,
-        Tuple{Float64,Float64}[], mp)
+    pw = deepcopy(p0); hw = Tuple{Float64,Float64}[]
+    GEMB._zero_flux_base_update!(pw, o, hw, mp)
+    @test hw[1][2] ≈ GEMB._cycle_mean_temperature(o, sum(parent(p0[:dz])) - parent(p0[:dz])[end] / 2)
+    @test parent(pw[:temperature])[end] ≈ min(hw[1][2], GEMB.CtoK)
 end

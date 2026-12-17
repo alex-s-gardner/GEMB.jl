@@ -410,7 +410,7 @@ Move the column below the active layer of `profile` toward the temperature that 
 cross the base, given `out`, the output of the spinup cycle that produced `profile`.
 
 The active layer reaches `percolation_depth + SPINUP_BASE_ACTIVE_MARGIN`, the deepest percolation
-of the cycle plus a margin. Below it the column has no heat source, so in a steady state with no
+of the cycle plus a margin, or the bottom cell where meltwater reaches the bottom of the column. Below it the column has no heat source, so in a steady state with no
 heat across the base its cycle-mean temperature is uniform, and equal to the cycle-mean
 temperature `T̄` at the bottom of the active layer. The residual `T̄ − T_base` measures how far the
 base is from that state, and is returned in magnitude.
@@ -433,9 +433,12 @@ function _zero_flux_base_update!(profile::DimStack, out::DimStack, history::Vect
     z_active = percolation + SPINUP_BASE_ACTIVE_MARGIN
     depth = -dz2z(dz)
     k = findfirst(>=(z_active), depth)
-    (k === nothing || k >= n) && error("base_temperature = :zero_flux needs cells below the active layer, " *
-        "which reaches $(round(z_active, digits=1)) m in a column $(round(sum(dz), digits=1)) m deep; " *
-        "build the profile with a larger depth_minimum")
+    # Where meltwater reaches the bottom of the column, no cell lies below the active layer, and the base takes the
+    # cycle-mean temperature of the bottom cell itself.
+    if k === nothing || k >= n
+        k = n - 1
+        z_active = depth[n]
+    end
     T_mean = _cycle_mean_temperature(out, z_active)
     push!(history, (T_base, T_mean))
     T_new = T_mean
