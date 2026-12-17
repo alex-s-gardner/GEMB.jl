@@ -686,6 +686,9 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     albedo_method::Symbol = :GardnerSharp
     albedo_density_threshold::Float64 = Inf
     shortwave_subsurface_absorption::Bool = false
+    # Under `shortwave_subsurface_absorption`, absorb all shortwave in the top cell when that cell is ice. `false`
+    # lets shortwave penetrate bare ice by the ice extinction coefficient as it does snow and firn.
+    shortwave_surface_on_ice::Bool = true
     albedo_snow::Float64 = 0.85
     albedo_ice::Float64 = 0.48
     albedo_fixed::Float64 = 0.85

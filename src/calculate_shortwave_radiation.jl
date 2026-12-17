@@ -68,7 +68,7 @@ function calculate_shortwave_radiation!(shortwave_flux::AbstractVector, dz::Vect
     shortwave_net = shortwave_net_surface(albedo_broadband, albedo_diffuse, cfs)
 
     if (!mp.shortwave_subsurface_absorption) ||
-       ((mp.density_ice - density[1]) < D_TOLERANCE)
+       (mp.shortwave_surface_on_ice && (mp.density_ice - density[1]) < D_TOLERANCE)
         # all sw radiation is absorbed by the top grid cell
         shortwave_flux[1] = shortwave_net
 
