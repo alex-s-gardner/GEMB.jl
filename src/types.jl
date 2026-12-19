@@ -583,7 +583,8 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # equation (`conductivity: "Calonne2019"`), which omits that ratio; the two differ only in
     # cold, low-density snow. `:Sturm` gives the lowest conductivity of the five — 0.56
     # against the 2019 forms' 0.91 W m-1 K-1 at 243 K and ρ = 550 — so selecting it damps the
-    # seasonal wave. See `thermal_conductivity`.
+    # seasonal wave. `:SturmCalonne2019` uses Sturm for snow and the Calonne (2019) firn branch for
+    # firn, joined by Calonne's logistic weight. See `thermal_conductivity`.
     thermal_conductivity_method::Symbol = :Calonne2019Air
 
     # --- Heat Capacity ---

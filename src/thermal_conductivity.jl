@@ -17,6 +17,9 @@ For snow/firn (density < density_ice), by `mp.thermal_conductivity_method`:
   the 270.15 K reference temperature
 - `:Marchenko2019` — Marchenko et al. (2019) eq. 30, a linear firn fit floored by
   `:Calonne`; see [`_thermal_conductivity_marchenko2019`](@ref)
+- `:SturmCalonne2019` — the Sturm et al. (1997) seasonal-snow fit for snow and the
+  `:Calonne2019` firn branch for firn, joined by the Calonne et al. (2019) logistic weight;
+  see [`_thermal_conductivity_sturm_calonne2019`](@ref)
 
 For ice (density >= density_ice):
 - K = 9.828 * exp(-5.7e-3 * T)
@@ -93,6 +96,7 @@ const _K_CALONNE = 2
 const _K_CALONNE2019 = 3
 const _K_MARCHENKO2019 = 4
 const _K_CALONNE2019AIR = 5
+const _K_STURMCALONNE2019 = 6
 
 @inline function _conductivity_code(method::Symbol)
     method === :Sturm && return _K_STURM
@@ -100,6 +104,7 @@ const _K_CALONNE2019AIR = 5
     method === :Calonne2019 && return _K_CALONNE2019
     method === :Marchenko2019 && return _K_MARCHENKO2019
     method === :Calonne2019Air && return _K_CALONNE2019AIR
+    method === :SturmCalonne2019 && return _K_STURMCALONNE2019
     error("unknown thermal_conductivity_method: $(method)")
 end
 
@@ -202,6 +207,39 @@ Cross-checked against the Community Firn Model's `Calonne2019` conductivity in
 end
 
 """
+    _thermal_conductivity_sturm_calonne2019(T, ρ) -> K [W m-1 K-1]
+
+The `:Calonne2019` blend with its snow branch replaced by the Sturm et al. (1997) fit:
+
+    θ      = 1/(1 + exp(-2a(ρ - ρ_t))),      a = 0.02, ρ_t = 450 kg m-3
+    k_snow = 0.023 + 0.234e-3ρ               ρ ≤ 156 kg m-3
+             0.138 - 1.01e-3ρ + 3.233e-6ρ^2  ρ > 156 kg m-3   (Sturm et al., 1997)
+    k_firn = 2.107 + 0.003618(ρ - 917)
+    K      = (K_ice(T)/k_i)·((1-θ)·k_snow + θ·k_firn)
+
+Sturm et al. (1997) is a regression on needle-probe measurements of seasonal snow. The two
+branches and the 156 kg m-3 split are those of the Community Land Model, which uses this fit for
+snow on glacier land units (`snow_thermal_cond_glc_method = 'Sturm1997'`, the CLM6 default;
+`SoilTemperatureMod.F90`). `:Sturm` uses the quadratic branch at every density. Calonne et al. (2019) computed firn and porous ice
+from 3-D images up to 917 kg m-3, where their snow branch is the Calonne et al. (2011) fit.
+Above ρ_t the firn branch dominates, so firn and ice are as in `:Calonne2019`; below it the
+Sturm branch dominates. Sturm gives a lower conductivity than the Calonne (2011) snow fit from
+about 160 to 700 kg m-3 (0.25 against 0.37 W m-1 K-1 at ρ = 400) and a higher one below it
+(0.046 against 0.037 at ρ = 100). The same
+`K_ice(T)/k_i` scaling as `:Calonne2019` is applied to the whole blend, so the form is
+continuous into ice and equals `K_ice(T)` at ρ = 917.
+"""
+@inline function _thermal_conductivity_sturm_calonne2019(T::Real, ρ::Real)
+    a = 0.02
+    ρ_transition = 450.0
+    k_i = 2.107
+    θ = 1.0 / (1.0 + exp(-2.0 * a * (ρ - ρ_transition)))
+    k_snow = ρ <= 156.0 ? 0.023 + 0.234e-3 * ρ : 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2
+    k_firn = 2.107 + 0.003618 * (ρ - 917.0)
+    return (_thermal_conductivity_ice(T) / k_i) * ((1.0 - θ) * k_snow + θ * k_firn)
+end
+
+"""
     _thermal_conductivity_marchenko2019(ρ) -> K [W m-1 K-1]
 
 Marchenko et al. (2019) eq. 30, `K = 0.301e-2ρ - 0.724`, calibrated by fitting modelled to
@@ -226,10 +264,11 @@ end
     # Held at the melting-point value above `CtoK`, where the Yen (1981) and Reid (1966) fits do
     # not apply.
     T = min(Float64(T_in), CtoK)
-    # Both 2019 forms are continuous into ice by construction, so neither is short-circuited
-    # to the ice branch below.
+    # The three 2019-based forms are continuous into ice by construction, so none is
+    # short-circuited to the ice branch below.
     method == _K_CALONNE2019 && return _thermal_conductivity_calonne2019(T, ρ; air_factor=false)
     method == _K_CALONNE2019AIR && return _thermal_conductivity_calonne2019(T, ρ; air_factor=true)
+    method == _K_STURMCALONNE2019 && return _thermal_conductivity_sturm_calonne2019(T, ρ)
 
     if ρ < density_ice - D_TOLERANCE
         method == _K_STURM && return 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2

@@ -267,3 +267,28 @@ end
         @test GEMB.thermal_conductivity(418.0, ρ, mp) == k0
     end
 end
+
+@testset "SturmCalonne2019 method" begin
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
+    @test GEMB.validate_parameters(mp) === nothing
+    T_ref = GEMB.CONDUCTIVITY_T_REF
+    θ(ρ) = 1 / (1 + exp(-0.04 * (ρ - 450)))
+    sturm(ρ) = ρ <= 156 ? 0.023 + 0.234e-3 * ρ : 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2
+    firn(ρ) = 2.107 + 0.003618 * (ρ - 917)
+    scale = 9.828 * exp(-5.7e-3 * T_ref) / 2.107
+    for ρ in (100.0, 156.0, 157.0, 300.0, 450.0, 600.0, 830.0)
+        @test GEMB.thermal_conductivity(T_ref, ρ, mp) ≈ scale * ((1 - θ(ρ)) * sturm(ρ) + θ(ρ) * firn(ρ)) rtol = 1e-12
+    end
+    # Continuous into ice: K_ice(T) at the ice density, at any temperature.
+    for T in (230.0, 263.15, 273.15)
+        @test GEMB.thermal_conductivity(T, 917.0, mp) ≈ 9.828 * exp(-5.7e-3 * T) rtol = 1e-7
+    end
+    # Above the transition it is the Calonne (2019) firn branch: within 0.5 % of :Calonne2019 by 700 kg m-3.
+    mc = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Calonne2019)
+    @test isapprox(GEMB.thermal_conductivity(250.0, 700.0, mp), GEMB.thermal_conductivity(250.0, 700.0, mc); rtol = 5e-3)
+    # In snow it is the Sturm fit: below :Calonne2019 at 400 kg m-3.
+    @test GEMB.thermal_conductivity(T_ref, 400.0, mp) < GEMB.thermal_conductivity(T_ref, 400.0, mc)
+    # The vector method agrees with the scalar one.
+    ρs = [120.0, 350.0, 700.0, 917.0]; Ts = [250.0, 255.0, 260.0, 265.0]
+    @test GEMB.thermal_conductivity(Ts, ρs, mp) ≈ [GEMB.thermal_conductivity(t, r, mp) for (t, r) in zip(Ts, ρs)]
+end
