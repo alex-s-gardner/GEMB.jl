@@ -20,6 +20,10 @@ For snow/firn (density < density_ice), by `mp.thermal_conductivity_method`:
 - `:SturmCalonne2019` — the Sturm et al. (1997) seasonal-snow fit for snow and the
   `:Calonne2019` firn branch for firn, joined by the Calonne et al. (2019) logistic weight;
   see [`_thermal_conductivity_sturm_calonne2019`](@ref)
+- `:SturmCalonne2019Age` — `:SturmCalonne2019` for snow younger than `mp.conductivity_firn_age`
+  and `:Calonne2019` for older snow and firn, by the layer age; see
+  [`_thermal_conductivity_by_age`](@ref). The vector methods need `age`; the scalar method has
+  no age and returns the `:Calonne2019` value
 
 For ice (density >= density_ice):
 - K = 9.828 * exp(-5.7e-3 * T)
@@ -54,20 +58,32 @@ Returns vector of thermal conductivities [W m-1 K-1].
 - Vandecrux, B., et al. (2020). The firn meltwater Retention Model Intercomparison Project
   (RetMIP). *The Cryosphere* 14, 3785-3810. Sects. 5.1 and 7.
 """
-thermal_conductivity(temperature::AbstractVector, density::AbstractVector, mp::ModelParameters) =
-    thermal_conductivity!(Vector{Float64}(undef, length(density)), temperature, density, mp)
+thermal_conductivity(temperature::AbstractVector, density::AbstractVector, mp::ModelParameters;
+                     age::Union{Nothing,AbstractVector}=nothing) =
+    thermal_conductivity!(Vector{Float64}(undef, length(density)), temperature, density, mp; age)
 
 """
-    thermal_conductivity!(K, temperature, density, mp::ModelParameters) -> K
+    thermal_conductivity!(K, temperature, density, mp::ModelParameters; age=nothing) -> K
 
 Write the per-cell conductivity of [`thermal_conductivity`](@ref) into `K`, which must be indexable over
 `eachindex(density)` and may be longer than the column — the surplus tail is left untouched, and no
 caller sizes anything from `K`. Every entry the loop reaches is written, so `K` may arrive holding a
-previous timestep's values.
+previous timestep's values. `age` [d], the per-cell age of the column state, is required by
+`:SturmCalonne2019Age` and ignored by every other method.
 """
 function thermal_conductivity!(K::AbstractVector, temperature::AbstractVector,
-                               density::AbstractVector, mp::ModelParameters)
+                               density::AbstractVector, mp::ModelParameters;
+                               age::Union{Nothing,AbstractVector}=nothing)
     method = _conductivity_code(mp.thermal_conductivity_method)
+    if method == _K_STURMCALONNE2019AGE
+        age === nothing && throw(ArgumentError(
+            "thermal_conductivity_method = :SturmCalonne2019Age needs the layer age"))
+        a = mp.conductivity_firn_age
+        @inbounds for i in eachindex(density)
+            K[i] = _thermal_conductivity_by_age(temperature[i], density[i], age[i], a)
+        end
+        return K
+    end
     @inbounds for i in eachindex(density)
         K[i] = _thermal_conductivity_scalar(temperature[i], density[i], mp.density_ice, method)
     end
@@ -85,8 +101,11 @@ The vector method above loops over this one, so the branch and the calibrated
 coefficients have a single definition.
 """
 function thermal_conductivity(temperature::Real, density::Real, mp::ModelParameters)
+    method = _conductivity_code(mp.thermal_conductivity_method)
+    # A single parcel carries no age; under `:SturmCalonne2019Age` it is taken as firn.
+    method == _K_STURMCALONNE2019AGE && (method = _K_CALONNE2019)
     return _thermal_conductivity_scalar(Float64(temperature), Float64(density),
-        mp.density_ice, _conductivity_code(mp.thermal_conductivity_method))
+        mp.density_ice, method)
 end
 
 # The method is resolved to a small integer once, outside the vector method's loop, rather
@@ -97,6 +116,7 @@ const _K_CALONNE2019 = 3
 const _K_MARCHENKO2019 = 4
 const _K_CALONNE2019AIR = 5
 const _K_STURMCALONNE2019 = 6
+const _K_STURMCALONNE2019AGE = 7
 
 @inline function _conductivity_code(method::Symbol)
     method === :Sturm && return _K_STURM
@@ -105,6 +125,7 @@ const _K_STURMCALONNE2019 = 6
     method === :Marchenko2019 && return _K_MARCHENKO2019
     method === :Calonne2019Air && return _K_CALONNE2019AIR
     method === :SturmCalonne2019 && return _K_STURMCALONNE2019
+    method === :SturmCalonne2019Age && return _K_STURMCALONNE2019AGE
     error("unknown thermal_conductivity_method: $(method)")
 end
 
@@ -237,6 +258,33 @@ continuous into ice and equals `K_ice(T)` at ρ = 917.
     k_snow = ρ <= 156.0 ? 0.023 + 0.234e-3 * ρ : 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2
     k_firn = 2.107 + 0.003618 * (ρ - 917.0)
     return (_thermal_conductivity_ice(T) / k_i) * ((1.0 - θ) * k_snow + θ * k_firn)
+end
+
+"""
+    _thermal_conductivity_by_age(T, ρ, age, age_firn) -> K [W m-1 K-1]
+
+`:SturmCalonne2019Age`: the conductivity of a cell chosen by its age [d] rather than its density
+alone,
+
+    w = clamp((age - age_firn + Δ)/(2Δ), 0, 1),   Δ = 30 d
+    K = (1 - w)·K_SturmCalonne2019(T, ρ) + w·K_Calonne2019(T, ρ)
+
+Sturm et al. (1997) is a fit to needle-probe measurements of seasonal snow, the snow of one
+winter; Calonne et al. (2019) computed the conductivity of polar snow, firn and porous ice from
+3-D images. Snow younger than `age_firn` (one year by default) is seasonal snow, on ice or on
+firn, and takes the Sturm form; snow that has survived a melt season is firn and takes the
+Calonne form, at any density. The two forms differ only below about 700 kg m-3, where Sturm is
+lower (0.25 against 0.36 W m-1 K-1 at ρ = 400). The weight ramps linearly over `age_firn ± Δ`, so a
+cell's conductivity changes continuously as it ages.
+"""
+@inline function _thermal_conductivity_by_age(T_in::Real, ρ::Real, age::Real, age_firn::Real)
+    T = min(Float64(T_in), CtoK)
+    Δ = 30.0
+    w = clamp((Float64(age) - age_firn + Δ) / (2Δ), 0.0, 1.0)
+    w == 0.0 && return _thermal_conductivity_sturm_calonne2019(T, ρ)
+    k_firn = _thermal_conductivity_calonne2019(T, ρ; air_factor=false)
+    w == 1.0 && return k_firn
+    return (1.0 - w) * _thermal_conductivity_sturm_calonne2019(T, ρ) + w * k_firn
 end
 
 """

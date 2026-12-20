@@ -292,3 +292,25 @@ end
     ρs = [120.0, 350.0, 700.0, 917.0]; Ts = [250.0, 255.0, 260.0, 265.0]
     @test GEMB.thermal_conductivity(Ts, ρs, mp) ≈ [GEMB.thermal_conductivity(t, r, mp) for (t, r) in zip(Ts, ρs)]
 end
+
+@testset "SturmCalonne2019Age method" begin
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019Age)
+    @test GEMB.validate_parameters(mp) === nothing
+    ms = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
+    mc = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Calonne2019)
+    T = [250.0, 250.0, 250.0, 250.0]; ρ = [350.0, 350.0, 350.0, 350.0]
+    a = mp.conductivity_firn_age
+    K = GEMB.thermal_conductivity(T, ρ, mp; age=[0.0, a - 30, a + 30, 5a])
+    ks = GEMB.thermal_conductivity(250.0, 350.0, ms); kc = GEMB.thermal_conductivity(250.0, 350.0, mc)
+    @test K[1] == ks && K[2] == ks
+    @test K[3] == kc && K[4] == kc
+    # Continuous across the ramp: the midpoint is the mean of the two forms.
+    @test GEMB.thermal_conductivity([250.0], [350.0], mp; age=[a])[1] ≈ (ks + kc) / 2
+    # Snow (Sturm) is the less conductive of the two at polar-firn densities.
+    @test ks < kc
+    @test_throws "needs the layer age" GEMB.thermal_conductivity(T, ρ, mp)
+    # The scalar method has no age and gives the firn value.
+    @test GEMB.thermal_conductivity(250.0, 350.0, mp) == kc
+    @test_throws "conductivity_firn_age must exceed 30 d" GEMB.validate_parameters(
+        GEMB.ModelParameters(thermal_conductivity_method=:SturmCalonne2019Age, conductivity_firn_age=10.0))
+end

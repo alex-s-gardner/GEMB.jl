@@ -162,6 +162,7 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     emissivity_melt_switch::Bool, β::Float64, cfs::ClimateForcingStep, mp::ModelParameters;
     verbose::Bool=false, refrozen::AbstractVector{Float64}=zeros(length(dz)),
     K_snow::Union{Nothing,AbstractVector{Float64}}=nothing, uncapped::Bool=false,
+    age::Union{Nothing,AbstractVector{Float64}}=nothing,
     workspace::_ExplicitWorkspace=_ExplicitWorkspace())
 
     ns = length(dz)
@@ -182,7 +183,7 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
     h_scale = enthalpy_temperature_scale(mp)
 
     if ns > 0
-        K_snow = K_snow === nothing ? thermal_conductivity(temperature, density, mp) : K_snow
+        K_snow = K_snow === nothing ? thermal_conductivity(temperature, density, mp; age) : K_snow
         for i in 1:ns
             M[i] = density[i] * dz[i]
             M_inv[i] = 1.0 / (M[i] * h_scale)

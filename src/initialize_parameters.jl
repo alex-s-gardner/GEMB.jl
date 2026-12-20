@@ -90,7 +90,8 @@ function validate_parameters(mp::ModelParameters)
     @assert mp.stable_richardson_max > 0 "stable_richardson_max must be positive (got $(mp.stable_richardson_max)); use Inf for no limit"
 
     # Thermal conductivity
-    @assert mp.thermal_conductivity_method in (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019, :SturmCalonne2019) "thermal_conductivity_method must be one of: Sturm, Calonne, Calonne2019, Calonne2019Air, Marchenko2019, SturmCalonne2019"
+    @assert mp.thermal_conductivity_method in (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019, :SturmCalonne2019, :SturmCalonne2019Age) "thermal_conductivity_method must be one of: Sturm, Calonne, Calonne2019, Calonne2019Air, Marchenko2019, SturmCalonne2019, SturmCalonne2019Age"
+    @assert mp.conductivity_firn_age > 30 "conductivity_firn_age must exceed 30 d, the half-width of its ramp (got $(mp.conductivity_firn_age))"
 
     # Explicit thermal sub-step safety factor. Bounded in (0, 1]: it scales a limit that is
     # already an upper bound, so exceeding 1 would run the explicit scheme knowingly unstable,

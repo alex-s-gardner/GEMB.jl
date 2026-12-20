@@ -1,5 +1,5 @@
 """
-    calculate_temperature(temperature, dz, density, water_surface, grain_radius, shortwave_flux, cfs::ClimateForcingStep, mp::ModelParameters, verbose::Bool, workspace=ThermalWorkspace(); water=nothing)
+    calculate_temperature(temperature, dz, density, water_surface, grain_radius, shortwave_flux, cfs::ClimateForcingStep, mp::ModelParameters, verbose::Bool, workspace=ThermalWorkspace(); water=nothing, age=nothing)
 
 Compute new temperature profile accounting for energy absorption and thermal diffusion.
 
@@ -42,7 +42,8 @@ The exception is a cell whose matrix would have to go below `WET_HANDOFF_TEMPERA
 carry that cold content. There the solve freezes the water itself ([`_wet_cell_handoff!`](@ref)),
 changing `water`, `density` and `dz` in place. `refrozen` [kg m-2] is the mass frozen this way
 over the column; per cell it is in `workspace.refrozen`, and the caller counts it as refreeze.
-`water = nothing` treats the column as dry.
+`water = nothing` treats the column as dry. `age` [d] is the per-cell age, read only by
+`thermal_conductivity_method = :SturmCalonne2019Age`.
 
 `workspace` supplies the solver's scratch buffers (see [`ThermalWorkspace`](@ref)). The default
 allocates a fresh one per call, which is convenient for a one-off call but allocates every time;
@@ -65,7 +66,8 @@ function calculate_temperature(temperature::Vector{Float64}, dz::Vector{Float64}
     grain_radius::Vector{Float64}, shortwave_flux::Vector{Float64},
     cfs::ClimateForcingStep, mp::ModelParameters, verbose::Bool,
     workspace::ThermalWorkspace=ThermalWorkspace();
-    water::Union{Nothing,Vector{Float64}}=nothing)
+    water::Union{Nothing,Vector{Float64}}=nothing,
+    age::Union{Nothing,AbstractVector{Float64}}=nothing)
 
     # Note: temperature is modified in-place by the thermal solver.
 
@@ -101,7 +103,7 @@ function calculate_temperature(temperature::Vector{Float64}, dz::Vector{Float64}
     # The whole buffer, not a view of the column: nothing sizes itself from `K`, so the surplus
     # tail is never reached, and a view would allocate once per timestep.
     _resize_workspace!(workspace, length(density))
-    K = thermal_conductivity!(workspace.conductivity, temperature, density, mp)
+    K = thermal_conductivity!(workspace.conductivity, temperature, density, mp; age)
 
     sfc = _ThermalSurface(density_air, emissivity, emissivity_melt_switch, mp, cfs, table)
     refrozen = view(workspace.refrozen, 1:m)
