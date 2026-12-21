@@ -21,7 +21,8 @@ For snow/firn (density < density_ice), by `mp.thermal_conductivity_method`:
   `:Calonne2019` firn branch for firn, joined by the Calonne et al. (2019) logistic weight;
   see [`_thermal_conductivity_sturm_calonne2019`](@ref)
 - `:SturmCalonne2019Age` — `:SturmCalonne2019` for snow younger than `mp.conductivity_firn_age`
-  and `:Calonne2019` for older snow and firn, by the layer age; see
+  and, for older snow and firn, `mp.conductivity_firn_method` (`:Calonne2019` or `:Marchenko2019`),
+  by the layer age; see
   [`_thermal_conductivity_by_age`](@ref). The vector methods need `age`; the scalar method has
   no age and returns the `:Calonne2019` value
 
@@ -79,8 +80,10 @@ function thermal_conductivity!(K::AbstractVector, temperature::AbstractVector,
         age === nothing && throw(ArgumentError(
             "thermal_conductivity_method = :SturmCalonne2019Age needs the layer age"))
         a = mp.conductivity_firn_age
+        marchenko = mp.conductivity_firn_method === :Marchenko2019
         @inbounds for i in eachindex(density)
-            K[i] = _thermal_conductivity_by_age(temperature[i], density[i], age[i], a)
+            K[i] = _thermal_conductivity_by_age(temperature[i], density[i], age[i], a, marchenko,
+                mp.density_ice)
         end
         return K
     end
@@ -267,7 +270,12 @@ end
 alone,
 
     w = clamp((age - age_firn + Δ)/(2Δ), 0, 1),   Δ = 30 d
-    K = (1 - w)·K_SturmCalonne2019(T, ρ) + w·K_Calonne2019(T, ρ)
+    K = (1 - w)·K_SturmCalonne2019(T, ρ) + w·K_firn(T, ρ)
+
+with `K_firn` the `:Calonne2019` form, or `:Marchenko2019` when `marchenko` is set
+(`mp.conductivity_firn_method`). Marchenko et al. (2019) is an effective conductivity inferred from
+firn temperature profiles, so it includes heat carried by processes other than conduction through
+the ice matrix; Calonne et al. (2019) is conduction through imaged microstructure only.
 
 Sturm et al. (1997) is a fit to needle-probe measurements of seasonal snow, the snow of one
 winter; Calonne et al. (2019) computed the conductivity of polar snow, firn and porous ice from
@@ -277,12 +285,14 @@ Calonne form, at any density. The two forms differ only below about 700 kg m-3, 
 lower (0.25 against 0.36 W m-1 K-1 at ρ = 400). The weight ramps linearly over `age_firn ± Δ`, so a
 cell's conductivity changes continuously as it ages.
 """
-@inline function _thermal_conductivity_by_age(T_in::Real, ρ::Real, age::Real, age_firn::Real)
+@inline function _thermal_conductivity_by_age(T_in::Real, ρ::Real, age::Real, age_firn::Real,
+    marchenko::Bool=false, density_ice::Float64=917.0)
     T = min(Float64(T_in), CtoK)
     Δ = 30.0
     w = clamp((Float64(age) - age_firn + Δ) / (2Δ), 0.0, 1.0)
     w == 0.0 && return _thermal_conductivity_sturm_calonne2019(T, ρ)
-    k_firn = _thermal_conductivity_calonne2019(T, ρ; air_factor=false)
+    k_firn = marchenko ? _thermal_conductivity_scalar(T, ρ, density_ice, _K_MARCHENKO2019) :
+             _thermal_conductivity_calonne2019(T, ρ; air_factor=false)
     w == 1.0 && return k_firn
     return (1.0 - w) * _thermal_conductivity_sturm_calonne2019(T, ρ) + w * k_firn
 end

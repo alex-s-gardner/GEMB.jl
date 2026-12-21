@@ -314,3 +314,17 @@ end
     @test_throws "conductivity_firn_age must exceed 30 d" GEMB.validate_parameters(
         GEMB.ModelParameters(thermal_conductivity_method=:SturmCalonne2019Age, conductivity_firn_age=10.0))
 end
+
+@testset "SturmCalonne2019Age with the Marchenko2019 firn branch" begin
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019Age,
+        conductivity_firn_method=:Marchenko2019)
+    @test GEMB.validate_parameters(mp) === nothing
+    mm = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Marchenko2019)
+    ms = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
+    a = mp.conductivity_firn_age
+    K = GEMB.thermal_conductivity([250.0, 250.0], [450.0, 450.0], mp; age=[0.0, 5a])
+    @test K[1] == GEMB.thermal_conductivity(250.0, 450.0, ms)
+    @test K[2] == GEMB.thermal_conductivity(250.0, 450.0, mm)
+    @test_throws "conductivity_firn_method must be Calonne2019 or Marchenko2019" GEMB.validate_parameters(
+        GEMB.ModelParameters(thermal_conductivity_method=:SturmCalonne2019Age, conductivity_firn_method=:Sturm))
+end
