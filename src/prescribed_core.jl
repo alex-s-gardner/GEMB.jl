@@ -25,6 +25,7 @@ function _thermal_solve_prescribed!(temperature::Vector{Float64}, dz::Vector{Flo
     shortwave_flux::Vector{Float64}, sfc::_ThermalSurface, emissivity::Float64,
     emissivity_melt_switch::Bool, cfs::ClimateForcingStep, mp::ModelParameters;
     age::Union{Nothing,AbstractVector{Float64}}=nothing,
+    grain_radius::Union{Nothing,AbstractVector{Float64}}=nothing, wind_10m::Float64=NaN,
     workspace::_ExplicitWorkspace=_ExplicitWorkspace())
 
     ns = length(dz)
@@ -35,7 +36,7 @@ function _thermal_solve_prescribed!(temperature::Vector{Float64}, dz::Vector{Flo
     sw = vcat(view(shortwave_flux, 1:ns), 0.0)
     lw, shf, lhf, basal, EC, EC_liquid, _, refrozen = _thermal_solve_ground!(temperature, dz,
         density, water, reservoir, sw, sfc, emissivity, emissivity_melt_switch, 1.0, cfs, mp;
-        age, workspace)
+        age, grain_radius, wind_10m, workspace)
     return lw, shf, lhf, basal, EC, EC_liquid, refrozen
 end
 
@@ -211,7 +212,8 @@ function gemb_core_prescribed(snow::NamedTuple, T_base::Float64, cfs::ClimateFor
             melt_switch, mp, cfs, table)
         longwave_upward, heat_flux_sensible, heat_flux_latent, F_basal, EC, EC_liquid,
             refreeze_thermal = _thermal_solve_prescribed!(temperature, dz, density, water,
-                T_base, shortwave_flux, sfc, emissivity, melt_switch, cfs, mp; age,
+                T_base, shortwave_flux, sfc, emissivity, melt_switch, cfs, mp; age, grain_radius,
+                wind_10m=wind_speed_10m(cfs.wind_speed, cfs.wind_observation_height, z0),
                 workspace=thermal_workspace.explicit)
         refreeze += refreeze_thermal
         E_base = F_basal * cfs.dt

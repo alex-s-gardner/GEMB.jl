@@ -338,6 +338,8 @@ function gemb_core_ground(snow::NamedTuple, temperature_ground::Vector{Float64},
         heat_flux_ground, refreeze_thermal = _thermal_solve_ground!(snow_solve.temperature,
             snow_solve.dz, snow_solve.density, snow_solve.water, gn, shortwave_flux, sfc,
             emissivity, melt_switch, β, cfs, mp; age=snow_solve.age,
+            grain_radius=snow_solve.grain_radius,
+            wind_10m=wind_speed_10m(cfs.wind_speed, cfs.wind_observation_height, z0),
             workspace=thermal_workspace.explicit)
     refreeze += refreeze_thermal
 
