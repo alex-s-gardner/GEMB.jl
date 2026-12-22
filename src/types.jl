@@ -799,6 +799,10 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # dependence of wind densification (`redeposition_temperature_factor`). Read only under
     # `:Keenan2021`.
     redeposition_temperature_taper::Bool = CROCUS_FIRN_WIND_PACKING.redeposition_temperature_taper
+    # Depth [m] within which a cell at or above `impermeable_density` stops the `:Keenan2021`
+    # redeposition: snow on ice (ablation zones, glaciers in winter) is not reworked. 0 applies it
+    # everywhere. See `_redeposition_on_ice`.
+    redeposition_ice_depth::Float64 = 0.0
     # Whether the blowing-snow scheme also sublimates suspended snow after Gordon et al.
     # (2006), as Crocus implements it (Lafaysse et al., 2026 eqs. 67-68). Unlike the compaction
     # path this removes mass from the surface cell and consumes latent heat, so it appears in

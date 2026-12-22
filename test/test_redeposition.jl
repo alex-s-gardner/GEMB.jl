@@ -280,3 +280,24 @@ end
           (; blowing_snow_method = :none, drift_fetch_length = 250.0,
              redeposition_temperature_taper = true)
 end
+
+@testset "redeposition is skipped on ice within redeposition_ice_depth" begin
+    on_ice() = _rd_cols(; dz=[0.2, 0.2, 1.0], density=[150.0, 180.0, 900.0], water=zeros(3),
+        grain_radius=[0.05, 0.05, 1.0], dendricity=[1.0, 1.0, 0.0], sphericity=fill(0.5, 3))
+    mp_ice = GEMB.ModelParameters(blowing_snow_method=:Keenan2021, grain_growth_method=:hybrid,
+        redeposition_temperature_taper=false, drift_fetch_length=10.0, redeposition_ice_depth=1.0)
+    @test GEMB.validate_parameters(mp_ice) === nothing
+    # Ice (900 >= impermeable_density) starts at 0.4 m, within 1 m: nothing is reworked.
+    c = on_ice(); GEMB.apply_redeposition!(c, _rd_step(; wind_speed=12.0), mp_ice)
+    @test c.density == [150.0, 180.0, 900.0] && c.dz == [0.2, 0.2, 1.0]
+    # With the default depth 0 the same column is reworked.
+    c = on_ice(); GEMB.apply_redeposition!(c, _rd_step(; wind_speed=12.0), _MP_RD)
+    @test c.density[1] > 150.0
+    # Ice deeper than the depth does not stop it.
+    mp_shallow = GEMB.ModelParameters(blowing_snow_method=:Keenan2021, grain_growth_method=:hybrid,
+        redeposition_temperature_taper=false, drift_fetch_length=10.0, redeposition_ice_depth=0.3)
+    c = on_ice(); GEMB.apply_redeposition!(c, _rd_step(; wind_speed=12.0), mp_shallow)
+    @test c.density[1] > 150.0
+    @test_throws "redeposition_ice_depth must be non-negative" GEMB.validate_parameters(
+        GEMB.ModelParameters(redeposition_ice_depth=-1.0))
+end

@@ -91,6 +91,7 @@ function validate_parameters(mp::ModelParameters)
 
     # Thermal conductivity
     @assert mp.thermal_conductivity_method in (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019, :SturmCalonne2019, :SturmCalonne2019Age) "thermal_conductivity_method must be one of: Sturm, Calonne, Calonne2019, Calonne2019Air, Marchenko2019, SturmCalonne2019, SturmCalonne2019Age"
+    @assert mp.redeposition_ice_depth >= 0 "redeposition_ice_depth must be non-negative (got $(mp.redeposition_ice_depth))"
     @assert mp.conductivity_firn_method in (:Calonne2019, :Marchenko2019) "conductivity_firn_method must be Calonne2019 or Marchenko2019 (got $(mp.conductivity_firn_method))"
     @assert mp.conductivity_firn_age > 30 "conductivity_firn_age must exceed 30 d, the half-width of its ramp (got $(mp.conductivity_firn_age))"
 
