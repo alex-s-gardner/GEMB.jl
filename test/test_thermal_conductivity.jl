@@ -328,3 +328,34 @@ end
     @test_throws "conductivity_firn_method must be Calonne2019 or Marchenko2019" GEMB.validate_parameters(
         GEMB.ModelParameters(thermal_conductivity_method=:SturmCalonne2019Age, conductivity_firn_method=:Sturm))
 end
+
+@testset "ventilation conductivity (wind pumping)" begin
+    mp0 = GEMB.ModelParameters()
+    @test mp0.ventilation_factor == 0.0
+    mp = GEMB.ModelParameters(ventilation_factor=1.0, ventilation_wavelength=5.0)
+    @test GEMB.validate_parameters(mp) === nothing
+    dz = fill(0.25, 12); ρ = fill(350.0, 12); W = zeros(12); r = fill(0.3, 12)
+    K0 = fill(0.25, 12)
+    # Off: unchanged.
+    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp0) == K0
+    K = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp)
+    ΔK = K .- K0
+    # Closed form at the first cell centre.
+    k = 3.0 * (0.3e-3)^2 * exp(-0.013 * 350.0)
+    expected = 1.0 * 1.0 * GEMB.HEAT_CAPACITY_AIR * (1.0 * 10.0^2) / GEMB.VISCOSITY_AIR * k * exp(-2π * 0.125 / 5.0)
+    @test ΔK[1] ≈ expected rtol = 1e-12
+    # Decays with depth as exp(-2π dz/λ) per cell and stops below 3λ/2π (2.39 m: 10 cells).
+    @test ΔK[2] / ΔK[1] ≈ exp(-2π * 0.25 / 5.0) rtol = 1e-12
+    @test all(ΔK[1:10] .> 0) && all(ΔK[11:12] .== 0)
+    # Scales with U² and with the factor.
+    K2 = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 5.0, 1.0, mp)
+    @test (K2[1] - K0[1]) ≈ ΔK[1] / 4 rtol = 1e-12
+    # Stops at wet or impermeable cells.
+    Ww = copy(W); Ww[3] = 1.0
+    Kw = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, Ww, r, 10.0, 1.0, mp)
+    @test all(Kw[1:2] .> K0[1:2]) && all(Kw[3:end] .== K0[3:end])
+    ρi = copy(ρ); ρi[2] = 900.0
+    Ki = GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mp)
+    @test Ki[1] > K0[1] && all(Ki[2:end] .== K0[2:end])
+    @test_throws "ventilation_factor must be non-negative" GEMB.validate_parameters(GEMB.ModelParameters(ventilation_factor=-1.0))
+end

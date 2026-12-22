@@ -104,6 +104,10 @@ function calculate_temperature(temperature::Vector{Float64}, dz::Vector{Float64}
     # tail is never reached, and a view would allocate once per timestep.
     _resize_workspace!(workspace, length(density))
     K = thermal_conductivity!(workspace.conductivity, temperature, density, mp; age)
+    if mp.ventilation_factor > 0.0
+        ventilation_conductivity!(K, dz, density, water === nothing ? Zeros(m) : water, grain_radius,
+            wind_speed_10m(cfs.wind_speed, cfs.wind_observation_height, z0), density_air, mp)
+    end
 
     sfc = _ThermalSurface(density_air, emissivity, emissivity_melt_switch, mp, cfs, table)
     refrozen = view(workspace.refrozen, 1:m)

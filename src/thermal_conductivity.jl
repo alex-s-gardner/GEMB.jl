@@ -335,3 +335,52 @@ end
     end
     return _thermal_conductivity_ice(T)
 end
+
+"""
+    ventilation_conductivity!(K, dz, density, water, grain_radius, U10, density_air, mp) -> K
+
+Add the wind-pumping (ventilation) enhancement of `mp.ventilation_factor` to the conductivity `K` of
+the dry cells nearest the surface, in place:
+
+    K_v(z) = α · ρ_a c_a · q(z) · λ/2π,
+    q(z)   = (2π k(ρ, r) / (λ μ)) · P · e^{-2πz/λ},   P = ρ_a U₁₀² H/λ
+
+Wind over surface relief of wavelength λ (`mp.ventilation_wavelength`) and height H sets a
+pressure perturbation of amplitude P on the surface, which drives a cyclic Darcy flow of air through
+the firn whose flux decays as `e^{-2πz/λ}` (Colbeck, 1989, eqs. 13-17). Averaged along the surface
+the flow carries no net air, so in a column model it acts as a mixing of heat over the cell
+size of the flow, λ/2π, i.e. as an additional conductivity. `α = mp.ventilation_factor` carries the
+relief aspect ratio H/λ and the uncertainty of the mixing length; 0 (the default) switches the term
+off. `k` is the permeability of Calonne et al. (2012), `3.0·r²·exp(-0.013ρ)` with `r` the grain
+radius [mm → m], which falls steeply with density; `μ` the dynamic viscosity of air.
+
+The term stops at the first cell that holds liquid water or is at or above `mp.impermeable_density`:
+pores filled with water or sealed by ice carry no air. Only cells within 3λ/2π of the surface
+(where the flux is above e⁻³ of its surface value) are visited.
+
+References: Colbeck, S. C. (1989), Air movement in snow due to windpumping, *J. Glaciol.* 35,
+209-213; Albert, M. R. and McGilvary, W. R. (1992), Thermal effects due to air flow and vapor
+transport in dry snow, *J. Glaciol.* 38, 273-281; Calonne, N. et al. (2012), 3-D image-based
+numerical computations of snow permeability, *The Cryosphere* 6, 939-951.
+"""
+function ventilation_conductivity!(K::AbstractVector, dz::AbstractVector, density::AbstractVector,
+    water::AbstractVector, grain_radius::AbstractVector, U10::Real, density_air::Real,
+    mp::ModelParameters)
+    α = mp.ventilation_factor
+    α > 0.0 || return K
+    λ = mp.ventilation_wavelength
+    P = density_air * U10^2
+    pref = α * density_air * HEAT_CAPACITY_AIR * P / VISCOSITY_AIR
+    z = 0.0
+    zmax = 3.0 * λ / (2π)
+    for i in eachindex(dz)
+        z >= zmax && break
+        (water[i] > WATER_TOLERANCE || density[i] >= mp.impermeable_density - D_TOLERANCE) && break
+        zc = z + dz[i] / 2
+        r = grain_radius[i] * 1e-3
+        k = 3.0 * r^2 * exp(-0.013 * density[i])
+        K[i] += pref * k * exp(-2π * zc / λ)
+        z += dz[i]
+    end
+    return K
+end

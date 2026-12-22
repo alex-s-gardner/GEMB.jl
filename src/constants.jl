@@ -22,6 +22,7 @@ const HEAT_CAPACITY_CUFFEY_B = 7.122
 const WET_HANDOFF_TEMPERATURE_MIN = 223.15
 
 const HEAT_CAPACITY_AIR = 1005.0  # Specific heat capacity of air [J kg-1 K-1]
+const VISCOSITY_AIR = 1.6e-5      # Dynamic viscosity of air near 250 K [Pa s]
 
 """
     HEAT_CAPACITY_WATER

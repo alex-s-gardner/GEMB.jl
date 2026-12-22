@@ -591,6 +591,12 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     thermal_conductivity_method::Symbol = :Calonne2019Air
     conductivity_firn_age::Float64 = 365.0
     conductivity_firn_method::Symbol = :Calonne2019
+    # Wind pumping of dry firn: an added conductivity from the cyclic air flow wind drives through
+    # the pores over surface relief of wavelength `ventilation_wavelength` [m] (Colbeck, 1989).
+    # `ventilation_factor` scales it; 0 (the default) switches it off. See
+    # `ventilation_conductivity!`.
+    ventilation_factor::Float64 = 0.0
+    ventilation_wavelength::Float64 = 5.0
 
     # --- Heat Capacity ---
     # Specific heat capacity of the load-bearing ice matrix, applied to snow, firn, and ice
