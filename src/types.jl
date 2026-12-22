@@ -593,7 +593,8 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     conductivity_firn_method::Symbol = :Calonne2019
     # Wind pumping of dry firn: an added conductivity from the cyclic air flow wind drives through
     # the pores over surface relief of wavelength `ventilation_wavelength` [m] (Colbeck, 1989).
-    # `ventilation_factor` scales it; 0 (the default) switches it off. See
+    # `ventilation_factor` ≈ 2.9 H/λ, the relief aspect ratio term of the surface pressure
+    # perturbation (0.07 for drifts to 0.44 for ripples); 0 (the default) switches it off. See
     # `ventilation_conductivity!`.
     ventilation_factor::Float64 = 0.0
     ventilation_wavelength::Float64 = 5.0

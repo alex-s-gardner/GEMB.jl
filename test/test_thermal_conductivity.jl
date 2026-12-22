@@ -344,6 +344,14 @@ end
     k = 3.0 * (0.3e-3)^2 * exp(-0.013 * 350.0)
     expected = 1.0 * 1.0 * GEMB.HEAT_CAPACITY_AIR * (1.0 * 10.0^2) / GEMB.VISCOSITY_AIR * k * exp(-2π * 0.125 / 5.0)
     @test ΔK[1] ≈ expected rtol = 1e-12
+    # Coarse snow under strong wind: the flux is held at the Darcy limit ρ_a q 2r/μ = 1.
+    rc = fill(1.5, 12); Kc = GEMB.ventilation_conductivity!(copy(K0), dz, fill(150.0, 12), W, rc, 25.0, 1.0, mp)
+    qmax = GEMB.VISCOSITY_AIR / (1.0 * 2 * 1.5e-3)
+    @test Kc[1] - K0[1] ≈ GEMB.HEAT_CAPACITY_AIR * qmax * 5.0 / (2π) rtol = 1e-12
+    # α scales the pressure, hence the uncapped flux, linearly.
+    mp3 = GEMB.ModelParameters(ventilation_factor=0.3, ventilation_wavelength=5.0)
+    K3 = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp3)
+    @test K3[1] - K0[1] ≈ 0.3 * ΔK[1] rtol = 1e-12
     # Decays with depth as exp(-2π dz/λ) per cell and stops below 3λ/2π (2.39 m: 10 cells).
     @test ΔK[2] / ΔK[1] ≈ exp(-2π * 0.25 / 5.0) rtol = 1e-12
     @test all(ΔK[1:10] .> 0) && all(ΔK[11:12] .== 0)
