@@ -367,3 +367,23 @@ end
     @test Ki[1] > K0[1] && all(Ki[2:end] .== K0[2:end])
     @test_throws "ventilation_factor must be non-negative" GEMB.validate_parameters(GEMB.ModelParameters(ventilation_factor=-1.0))
 end
+
+@testset "ventilation: lens and snow-on-ice limits" begin
+    dz = fill(0.25, 12); ρ = fill(350.0, 12); W = zeros(12); r = fill(0.3, 12); K0 = fill(0.25, 12)
+    # A 650 kg m-3 lens at cell 4 blocks the flow below it under a 600 lens density.
+    ρl = copy(ρ); ρl[4] = 650.0
+    mpl = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_lens_density=600.0)
+    K = GEMB.ventilation_conductivity!(copy(K0), dz, ρl, W, r, 10.0, 1.0, mpl)
+    @test all(K[1:3] .> K0[1:3]) && all(K[4:end] .== K0[4:end])
+    # The default lens density (830) lets it through.
+    K = GEMB.ventilation_conductivity!(copy(K0), dz, ρl, W, r, 10.0, 1.0, GEMB.ModelParameters(ventilation_factor=0.1))
+    @test K[5] > K0[5]
+    # Snow on ice: ice at 0.75 m, within a 1 m ice depth, switches the term off.
+    ρi = copy(ρ); ρi[4:end] .= 900.0
+    mpi = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_ice_depth=1.0)
+    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mpi) == K0
+    # Ice deeper than the ice depth leaves the snow above it ventilated.
+    mps = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_ice_depth=0.5)
+    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mps)[1] > K0[1]
+    @test_throws "ventilation_ice_depth must be non-negative" GEMB.validate_parameters(GEMB.ModelParameters(ventilation_ice_depth=-1.0))
+end

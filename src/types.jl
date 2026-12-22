@@ -598,6 +598,11 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # `ventilation_conductivity!`.
     ventilation_factor::Float64 = 0.0
     ventilation_wavelength::Float64 = 5.0
+    # The flow stops at the first cell at or above `ventilation_lens_density` [kg m-3] (a refrozen
+    # lens); none where ice (`impermeable_density`) starts within `ventilation_ice_depth` [m] of the
+    # surface, 0 disabling that test.
+    ventilation_lens_density::Float64 = DENSITY_PORE_CLOSEOFF
+    ventilation_ice_depth::Float64 = 0.0
 
     # --- Heat Capacity ---
     # Specific heat capacity of the load-bearing ice matrix, applied to snow, firn, and ice
