@@ -373,9 +373,9 @@ for large drifts (H/λ = 0.025) and 0.44 for small ripples (H/λ = 0.15). 0 (the
 term off. `k` is the permeability of Calonne et al. (2012), `3.0·r²·exp(-0.013ρ)` with `r` the grain
 radius [mm → m], which falls steeply with density; `μ` the dynamic viscosity of air.
 
-The term stops at the first cell that holds liquid water or is at or above
-`min(mp.ventilation_lens_density, mp.impermeable_density)`: pores filled with water, or a refrozen
-lens, block the flow below it. Nothing is ventilated where a cell at or above `impermeable_density`
+The term stops at the first cell that holds liquid water or is at or above `mp.impermeable_density`:
+pores filled with water, or ice, block the flow below it. Summer melt firn needs no separate test:
+its coarse grains and high density already give it almost no permeability. Nothing is ventilated where a cell at or above `impermeable_density`
 starts within `mp.ventilation_ice_depth` of the surface (`_ventilation_on_ice`): snow lying on ice,
 on an ablation zone or a glacier in winter, is not the open polar firn the flow requires. The flux is capped at the Darcy limit, a pore
 Reynolds number `ρ_a q (2r)/μ` of 1 (Bear, 1972): coarse snow under strong wind would otherwise
@@ -395,13 +395,12 @@ function ventilation_conductivity!(K::AbstractVector, dz::AbstractVector, densit
     α > 0.0 || return K
     λ = mp.ventilation_wavelength
     _ventilation_on_ice(dz, density, mp) && return K
-    ρ_stop = min(mp.ventilation_lens_density, mp.impermeable_density)
     P = density_air * U10^2          # P/α, the pressure perturbation per unit α [Pa]
     z = 0.0
     zmax = 3.0 * λ / (2π)
     for i in eachindex(dz)
         z >= zmax && break
-        (water[i] > WATER_TOLERANCE || density[i] >= ρ_stop - D_TOLERANCE) && break
+        (water[i] > WATER_TOLERANCE || density[i] >= mp.impermeable_density - D_TOLERANCE) && break
         zc = z + dz[i] / 2
         r = grain_radius[i] * 1e-3
         k = 3.0 * r^2 * exp(-0.013 * density[i])
