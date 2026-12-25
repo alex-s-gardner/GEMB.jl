@@ -598,9 +598,6 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # `ventilation_conductivity!`.
     ventilation_factor::Float64 = 0.0
     ventilation_wavelength::Float64 = 5.0
-    # No ventilation where ice (`impermeable_density`) starts within `ventilation_ice_depth` [m] of
-    # the surface; 0 disables that test.
-    ventilation_ice_depth::Float64 = 0.0
 
     # --- Heat Capacity ---
     # Specific heat capacity of the load-bearing ice matrix, applied to snow, firn, and ice

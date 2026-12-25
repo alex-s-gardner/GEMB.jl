@@ -337,50 +337,37 @@ end
 end
 
 """
-    _ventilation_on_ice(dz, density, mp) -> Bool
-
-Whether `mp.ventilation_ice_depth` [m] is positive and a cell at or above `mp.impermeable_density`
-starts within that depth of the surface. 0 (the default) never stops the term this way.
-"""
-@inline function _ventilation_on_ice(dz, density, mp::ModelParameters)
-    d = mp.ventilation_ice_depth
-    d > 0.0 || return false
-    z = 0.0
-    for i in eachindex(dz)
-        z >= d && return false
-        density[i] >= mp.impermeable_density - D_TOLERANCE && return true
-        z += dz[i]
-    end
-    return false
-end
-
-"""
     ventilation_conductivity!(K, dz, density, water, grain_radius, U10, density_air, mp) -> K
 
 Add the wind-pumping (ventilation) enhancement of `mp.ventilation_factor` to the conductivity `K` of
 the dry cells nearest the surface, in place:
 
-    K_v(z) = α · ρ_a c_a · q(z) · λ/2π,
-    q(z)   = (2π k(ρ, r) / (λ μ)) · P · e^{-2πz/λ},   P = ρ_a U₁₀² H/λ
+    K_v(z) = ρ_a c_a · w(z) · λ/2π,
+    w(z)   = (2π k(ρ, r) / (λ μ)) · α ρ_a U₁₀² · sinh(2π(D − z)/λ) / cosh(2πD/λ)
 
-Wind over surface relief of wavelength λ (`mp.ventilation_wavelength`) and height H sets a
-pressure perturbation of amplitude P on the surface, which drives a cyclic Darcy flow of air through
-the firn whose flux decays as `e^{-2πz/λ}` (Colbeck, 1989, eqs. 13-17). Averaged along the surface
-the flow carries no net air, so in a column model it acts as a mixing of heat over the cell
-size of the flow, λ/2π, i.e. as an additional conductivity. `α = mp.ventilation_factor` carries the
-relief aspect ratio: Colbeck's eqs. 17-18 give `P ≈ 2.9 ρ_a U² H/λ`, so `α ≈ 2.9 H/λ`, which is 0.07
-for large drifts (H/λ = 0.025) and 0.44 for small ripples (H/λ = 0.15). 0 (the default) switches the
-term off. `k` is the permeability of Calonne et al. (2012), `3.0·r²·exp(-0.013ρ)` with `r` the grain
-radius [mm → m], which falls steeply with density; `μ` the dynamic viscosity of air.
+Wind over surface relief of wavelength λ (`mp.ventilation_wavelength`) and height H sets a pressure
+perturbation of amplitude `P = α ρ_a U₁₀²` on the surface, which drives a cyclic Darcy flow of air
+through the firn (Colbeck, 1989, eqs. 13-17). Averaged along the surface the flow carries no net
+air; its vertical component exchanges air between depths over the cell size of the flow, λ/2π, so in
+a column model it acts as an additional conductivity. `w` is the amplitude of that vertical Darcy
+flux. `α = mp.ventilation_factor` carries the relief aspect ratio: Colbeck's eqs. 17-18 give
+`P ≈ 2.9 ρ_a U² H/λ`, so `α ≈ 2.9 H/λ`, which is 0.07 for large drifts (H/λ = 0.025) and 0.44 for
+small ripples (H/λ = 0.15). 0 (the default) switches the term off. `k` is the permeability of
+Calonne et al. (2012), `3.0·r²·exp(-0.013ρ)` with `r` the grain radius [mm → m], which falls steeply
+with density; `μ` the dynamic viscosity of air.
 
-The term stops at the first cell that holds liquid water or is at or above `mp.impermeable_density`:
-pores filled with water, or ice, block the flow below it. Summer melt firn needs no separate test:
-its coarse grains and high density already give it almost no permeability. Nothing is ventilated where a cell at or above `impermeable_density`
-starts within `mp.ventilation_ice_depth` of the surface (`_ventilation_on_ice`): snow lying on ice,
-on an ablation zone or a glacier in winter, is not the open polar firn the flow requires. The flux is capped at the Darcy limit, a pore
-Reynolds number `ρ_a q (2r)/μ` of 1 (Bear, 1972): coarse snow under strong wind would otherwise
-give an unbounded conductivity. Only cells within 3λ/2π of the surface
-(where the flux is above e⁻³ of its surface value) are visited.
+`D` is the depth of the top of the first cell that holds liquid water or is at or above
+`mp.impermeable_density`, the impermeable base of the flow. The pressure solution of Laplace's
+equation with no flow across that base is `P cosh(2π(D − z)/λ)/cosh(2πD/λ)`, so the vertical flux
+falls to zero at the base: snow lying on ice or on a refrozen layer carries no ventilated heat into
+it. Where no such cell exists `D` is infinite and the profile is Colbeck's `e^{-2πz/λ}`. Cells at and
+below `D` are not ventilated. The ratio is evaluated as `(e^{-az} − e^{-a(2D−z)})/(1 + e^{-2aD})`,
+`a = 2π/λ`, which does not overflow. The local permeability of each cell scales the profile of a
+uniform medium.
+
+The flux is capped at the Darcy limit, a pore Reynolds number `ρ_a w (2r)/μ` of 1 (Bear, 1972): coarse
+snow under strong wind would otherwise give an unbounded conductivity. Only cells within 3λ/2π of
+the surface (where the flux is below e⁻³ of its surface value) are visited.
 
 References: Colbeck, S. C. (1989), Air movement in snow due to windpumping, *J. Glaciol.* 35,
 209-213; Albert, M. R. and McGilvary, W. R. (1992), Thermal effects due to air flow and vapor
@@ -394,20 +381,31 @@ function ventilation_conductivity!(K::AbstractVector, dz::AbstractVector, densit
     α = mp.ventilation_factor
     α > 0.0 || return K
     λ = mp.ventilation_wavelength
-    _ventilation_on_ice(dz, density, mp) && return K
-    P = density_air * U10^2          # P/α, the pressure perturbation per unit α [Pa]
+    a = 2π / λ
+    zmax = 3.0 / a
+    # Depth of the impermeable base of the flow.
+    D = Inf
     z = 0.0
-    zmax = 3.0 * λ / (2π)
     for i in eachindex(dz)
         z >= zmax && break
-        (water[i] > WATER_TOLERANCE || density[i] >= mp.impermeable_density - D_TOLERANCE) && break
+        if water[i] > WATER_TOLERANCE || density[i] >= mp.impermeable_density - D_TOLERANCE
+            D = z
+            break
+        end
+        z += dz[i]
+    end
+    P = α * density_air * U10^2      # surface pressure perturbation [Pa]
+    z = 0.0
+    for i in eachindex(dz)
+        z >= min(zmax, D) && break
         zc = z + dz[i] / 2
         r = grain_radius[i] * 1e-3
         k = 3.0 * r^2 * exp(-0.013 * density[i])
-        # Darcy flux, capped where Darcy's law stops holding: a pore Reynolds number ρ_a q d/μ
-        # above 1 (Bear, 1972), with d = 2r the grain diameter.
-        q = min(α * P * k / (VISCOSITY_AIR * λ / (2π)) * exp(-2π * zc / λ), VISCOSITY_AIR / (density_air * 2r))
-        K[i] += density_air * HEAT_CAPACITY_AIR * q * λ / (2π)
+        shape = isfinite(D) ? (exp(-a * zc) - exp(-a * (2D - zc))) / (1.0 + exp(-2a * D)) : exp(-a * zc)
+        # Vertical Darcy flux, capped where Darcy's law stops holding: a pore Reynolds number
+        # ρ_a w d/μ above 1 (Bear, 1972), with d = 2r the grain diameter.
+        w = min(a * k * P / VISCOSITY_AIR * shape, VISCOSITY_AIR / (density_air * 2r))
+        K[i] += density_air * HEAT_CAPACITY_AIR * w / a
         z += dz[i]
     end
     return K

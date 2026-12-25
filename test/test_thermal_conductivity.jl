@@ -368,14 +368,23 @@ end
     @test_throws "ventilation_factor must be non-negative" GEMB.validate_parameters(GEMB.ModelParameters(ventilation_factor=-1.0))
 end
 
-@testset "ventilation: snow-on-ice limit" begin
+@testset "ventilation: impermeable base" begin
     dz = fill(0.25, 12); ρ = fill(350.0, 12); W = zeros(12); r = fill(0.3, 12); K0 = fill(0.25, 12)
-    # Snow on ice: ice at 0.75 m, within a 1 m ice depth, switches the term off.
+    mp = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_wavelength=5.0)
+    a = 2π / 5.0
+    # Ice from 0.75 m (cell 4): the flux follows sinh(a(D - z))/cosh(aD) and stops at the base.
     ρi = copy(ρ); ρi[4:end] .= 900.0
-    mpi = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_ice_depth=1.0)
-    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mpi) == K0
-    # Ice deeper than the ice depth leaves the snow above it ventilated.
-    mps = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_ice_depth=0.5)
-    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mps)[1] > K0[1]
-    @test_throws "ventilation_ice_depth must be non-negative" GEMB.validate_parameters(GEMB.ModelParameters(ventilation_ice_depth=-1.0))
+    K = GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mp)
+    Kdeep = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp)
+    D = 0.75
+    for (i, zc) in ((1, 0.125), (2, 0.375), (3, 0.625))
+        @test (K[i] - K0[i]) / (Kdeep[i] - K0[i]) ≈ (sinh(a * (D - zc)) / cosh(a * D)) / exp(-a * zc) rtol = 1e-10
+    end
+    @test all(K[4:end] .== K0[4:end])
+    # Each cell above the base gets less than in deep firn, the more so the nearer the base.
+    r1 = (K[1] - K0[1]) / (Kdeep[1] - K0[1]); r3 = (K[3] - K0[3]) / (Kdeep[3] - K0[3])
+    @test 0 < r3 < r1 < 1
+    # A base far below the e^-3 depth leaves the deep-firn profile.
+    ρf = copy(ρ); ρf[12] = 900.0
+    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρf, W, r, 10.0, 1.0, mp) ≈ Kdeep rtol = 1e-3
 end
