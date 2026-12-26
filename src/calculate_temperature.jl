@@ -680,9 +680,8 @@ function _thermal_solve!(solver::ImplicitThermal,
         @inbounds if mode[1] == WET_CELL_PINNED
             freezing_heat = _condensate_freezing_heat(heat_flux_latent, latent_heat, dt)
             if freezing_heat > 0.0
-                F_1 = n > 1 ? A_face[1] * (T_it[2] - T_it[1]) : A_face[1] * (T_bottom - T_it[1])
-                H1_new = H[1] + Q_sw[1] + F_1 + longwave_downward +
-                         (longwave_upward + heat_flux_sensible + heat_flux_latent) * dt
+                H1_new = H[1] + Q_sw[1] + _face_flux_below(A_face, T_it, T_bottom, n, 1) +
+                         longwave_downward + (longwave_upward + heat_flux_sensible + heat_flux_latent) * dt
                 H_lo, _ = _wet_cell_plateau(mp, M[1], water[1])
                 H1_new < H_lo && (frozen_share = min((H_lo - H1_new) / freezing_heat, 1.0))
                 heat_flux_latent += frozen_share * freezing_heat / dt
@@ -828,7 +827,7 @@ function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
     changed = false
     F_prev = 0.0
     for i in 1:n
-        F = i < n ? A_face[i] * (T_it[i+1] - T_it[i]) : A_face[n] * (T_bottom - T_it[n])
+        F = _face_flux_below(A_face, T_it, T_bottom, n, i)
         if water[i] > 0.0
             H_new = H[i] + Q_sw[i] + F - F_prev + (i == 1 ? Q_surface : 0.0)
             new_mode = _wet_cell_mode(mp, H_new, M[i], water[i])
@@ -838,9 +837,8 @@ function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
             # surface cell's lower edge extends by the heat its condensate can give in freezing.
             if mode[i] == WET_CELL_PINNED && new_mode != WET_CELL_PINNED
                 H_lo, H_hi = _wet_cell_plateau(mp, M[i], water[i])
-                H_gain = i == 1 ? freezing_heat : 0.0
-                max(H_lo - H_new - H_gain, H_new - H_hi) <= E_TOLERANCE &&
-                    (new_mode = WET_CELL_PINNED)
+                i == 1 && (H_lo -= freezing_heat)
+                max(H_lo - H_new, H_new - H_hi) <= E_TOLERANCE && (new_mode = WET_CELL_PINNED)
             end
             if new_mode != mode[i]
                 mode[i] = new_mode
@@ -852,6 +850,15 @@ function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
     end
     return changed
 end
+
+"""
+    _face_flux_below(A_face, T_it, T_bottom, n, i) -> J m-2
+
+Heat conducted over the sub-step across the face below cell `i` of the `n` solved cells, positive
+into cell `i`: from cell `i + 1`, or from the Dirichlet reservoir at `T_bottom` below the last cell.
+"""
+@inline _face_flux_below(A_face, T_it, T_bottom::Float64, n::Int, i::Int) =
+    A_face[i] * ((i < n ? T_it[i+1] : T_bottom) - T_it[i])
 
 """
     _condensate_freezing_heat(heat_flux_latent, latent_heat, dt) -> J m-2
