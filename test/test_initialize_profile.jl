@@ -70,6 +70,42 @@ end
     end
 end
 
+@testset "Band-limited depth range of the grid" begin
+    for ztop in (5.0, 10.0)
+        mp = GEMB.ModelParameters(column_ztop=ztop)
+        for band in (mp.column_dzmin, mp.column_dzmax)
+            # Cell k of the band-limited stack sits exactly at its own band.
+            z = [GEMB._band_limited_depth(k, band, mp) for k in 0:300]
+            dz = diff(z)
+            lo, hi = similar(dz), similar(dz)
+            GEMB.column_bands!(lo, hi, dz, mp)
+            @test dz ≈ (band == mp.column_dzmin ? lo : hi) rtol = 1e-12
+        end
+        for depth in (20.0, 53.54874262948654, mp.column_depth_max)
+            g = GEMB.initialize_grid(mp, depth)
+            n = length(g)
+            @test GEMB._band_limited_depth(n, mp.column_dzmin, mp) <= sum(g) <=
+                  GEMB._band_limited_depth(n, mp.column_dzmax, mp)
+        end
+    end
+
+    # The range depends on the cell count, not on where the cells currently are: a column whose
+    # top cells have thinned, with the same count and depth, is as feasible as the fresh grid.
+    mp = GEMB.ModelParameters(column_ztop=10.0)
+    g = GEMB.initialize_grid(mp, 53.54874262948654)
+    k = 20
+    crowded = vcat(repeat(g[1:k] ./ 2; inner=2), g[k+1:end-2k],
+                   [g[i] + g[i+1] for i in length(g)-2k+1:2:length(g)])
+    @test length(crowded) == length(g) && sum(crowded) ≈ sum(g)
+    lo, hi = similar(crowded), similar(crowded)
+    GEMB.column_bands!(lo, hi, crowded, mp)
+    @test sum(hi) < sum(crowded)
+    @test GEMB._assert_grid_feasible(crowded, sum(crowded), mp) === nothing
+
+    # Too few cells for the depth even at their thinnest bands still fails.
+    @test_throws "outside the range" GEMB._assert_grid_feasible(fill(0.05, 20), 0.4, mp)
+end
+
 @testset "z_center calculation" begin
     mp = GEMB.ModelParameters()
 

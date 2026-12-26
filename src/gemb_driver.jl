@@ -355,20 +355,19 @@ end
 Check at startup that the column the two grid controllers are being handed is one they can
 actually hold: at least two cells (the thermal solve indexes `temperature[2]`), all
 thicknesses positive and finite, a positive target depth, and — the substantive check —
-that `z_target` lies inside `[Σdzmin_i, Σdzmax_i]`, the depth range the `N` cells can span
-at their band limits.
+that some grid of `N = length(dz)` cells, each inside its band, spans `z_target`.
 
 That last condition is what makes the two controllers compatible. The count controller
 holds the cell count at `N` while keeping cells inside their bands; the mass controller
-holds total depth at `z_target`. If `z_target` fell outside the band-limited range, no
-admissible `N`-cell grid would have the required depth and the two controllers would fight
-indefinitely — the count controller pushing cells toward their bands, the mass controller
-pulling total depth away from what those bands permit.
+holds total depth at `z_target`. If no admissible `N`-cell grid had the required depth the
+two controllers would fight indefinitely — the count controller pushing cells toward their
+bands, the mass controller pulling total depth away from what those bands permit.
 
-Stable only because [`column_bands!`](@ref) references each cell's band to its **depth** (see
-there for why). The range then holds steady over a run — measured on the default grid, `Σdzmin`
-118–127 m and `Σdzmax` 355–382 m against a 254.6 m target — so the check can be trusted rather
-than rejecting legitimate configurations after the first cycle.
+The range is a property of `N` and `mp` alone ([`_band_limited_depth`](@ref)), not of the
+cells `dz` currently holds. Summing the bands of the current cells would make the check
+depend on the state: a spun-up column whose top cells have thinned holds more of its cells
+inside `column_ztop`, where the bands are narrowest, so the same `N` and depth can fail on
+one cycle and pass on the next although the controllers re-band the column without trouble.
 """
 function _assert_grid_feasible(dz::Vector{Float64}, z_target::Float64, mp::ModelParameters)
     n = length(dz)
@@ -384,11 +383,8 @@ function _assert_grid_feasible(dz::Vector{Float64}, z_target::Float64, mp::Model
         error("gemb: the fixed column depth must be finite and positive, got $z_target m.")
     end
 
-    dzmin = Vector{Float64}(undef, n)
-    dzmax = Vector{Float64}(undef, n)
-    column_bands!(dzmin, dzmax, dz, mp)
-    z_lo = sum(dzmin)
-    z_hi = sum(dzmax)
+    z_lo = _band_limited_depth(n, mp.column_dzmin, mp)
+    z_hi = _band_limited_depth(n, mp.column_dzmax, mp)
     if !(z_lo - D_TOLERANCE <= z_target <= z_hi + D_TOLERANCE)
         error("gemb: the fixed column depth ($(z_target) m) is outside the range $n cells " *
               "can span at their band limits ([$(z_lo), $(z_hi)] m), so no admissible " *
@@ -397,6 +393,35 @@ function _assert_grid_feasible(dz::Vector{Float64}, z_target::Float64, mp::Model
               "column_ztop / column_zy.")
     end
     return nothing
+end
+
+"""
+    _band_limited_depth(n, dz_band, mp) -> Float64
+
+Depth of `n` cells stacked from the surface, each exactly at the band limit `dz_band`
+(`mp.column_dzmin` or `mp.column_dzmax`) as [`column_bands!`](@ref) scales it for the depth of
+the cell's lower face. Below `column_ztop` that band is `dz_band · (1 + (z − column_ztop) · s)`
+with `s = (column_zy − 1) / (column_dztop · column_zy)`, and `z` includes the cell itself, so each
+cell is the solution of `dz = dz_band · (1 + (z_above + dz − column_ztop) · s)`. With
+`dz_band = column_dzmin` this is the shallowest admissible `n`-cell column and with `column_dzmax`
+the deepest.
+"""
+function _band_limited_depth(n::Int, dz_band::Float64, mp::ModelParameters)
+    scale = (mp.column_zy - 1.0) / (mp.column_dztop * mp.column_zy)
+    ztop = mp.column_ztop + D_TOLERANCE
+    z = 0.0
+    for _ in 1:n
+        if z + dz_band <= ztop
+            z += dz_band
+        else
+            # With `dz_band · s ≥ 1` the band equation has no positive root: the band grows as
+            # fast as the cell, so it places no bound on the depth.
+            growth = 1.0 - dz_band * scale
+            growth > 0.0 || return Inf
+            z += dz_band * (1.0 + (z - mp.column_ztop) * scale) / growth
+        end
+    end
+    return z
 end
 
 # Extract spinup / climatology provenance from the initial `profile` for stamping
