@@ -41,10 +41,10 @@
     @test all(parent(profile[:density]) .== mp.density_ice)
     @test all(parent(profile[:water]) .== 0.0)
 
-    # No firn to resolve, so the derived depth collapses to the annual-thermal-wave
-    # floor — far shallower than the configured default, but not degenerate. The
-    # derived depth is read off the grid, which is where it lives.
-    @test sum(profile[:dz]) < 0.2 * mp.column_depth_max
+    # No firn to resolve, so the derived depth collapses to `column_depth_min`, the floor for an
+    # ice column — far shallower than the 250 m ceiling, but not degenerate. The derived depth is
+    # read off the grid, which ends on the first cell boundary past the floor.
+    @test sum(profile[:dz]) < mp.column_depth_min + 5.0
     @test sum(profile[:dz]) >= mp.column_ztop
 
     # The escape hatch still yields the old exact pure-ice column on the *configured*

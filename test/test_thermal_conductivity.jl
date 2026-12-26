@@ -125,10 +125,11 @@ end
     end
 end
 
-@testset "The default conductivity is Calonne et al. (2019) eq. 5 as published" begin
-    @test GEMB.ModelParameters().thermal_conductivity_method === :Calonne2019Air
-    @test initialize_parameters().thermal_conductivity_method === :Calonne2019Air
-    mp = GEMB.ModelParameters()
+@testset "Calonne2019Air is Calonne et al. (2019) eq. 5 as published" begin
+    @test GEMB.ModelParameters().thermal_conductivity_method === :SturmCalonne2019Age
+    @test initialize_parameters().thermal_conductivity_method === :SturmCalonne2019Age
+    @test GEMB.ModelParameters().conductivity_firn_method === :Marchenko2019
+    mp = GEMB.ModelParameters(thermal_conductivity_method=:Calonne2019Air)
     mp_noair = GEMB.ModelParameters(thermal_conductivity_method=:Calonne2019)
 
     # Eq. 5 (p. 13,087) in BigFloat with the paper's own constituent conductivities at the three
@@ -145,7 +146,7 @@ end
     end
     paper = ((-3.0, "2.107", "0.024"), (-20.0, "2.330", "0.023"), (-60.0, "2.900", "0.019"))
     # GEMB's ice (Yen 1981) and air (Reid 1966) conductivities differ from the paper's tabulated
-    # ones by up to 2.5% at -60 °C; within that, the default reproduces eq. 5 at every density.
+    # ones by up to 2.5% at -60 °C; within that, `:Calonne2019Air` reproduces eq. 5 at every density.
     for (T_C, k_i, k_a) in paper, ρ in (100.0, 200.0, 300.0, 450.0, 600.0, 800.0)
         ref = Float64(k_eq5(ρ, parse(BigFloat, k_i), parse(BigFloat, k_a)))
         @test GEMB.thermal_conductivity(T_C + 273.15, ρ, mp) ≈ ref rtol = 0.03
@@ -294,7 +295,8 @@ end
 end
 
 @testset "SturmCalonne2019Age method" begin
-    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019Age)
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019Age,
+        conductivity_firn_method=:Calonne2019)
     @test GEMB.validate_parameters(mp) === nothing
     ms = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
     mc = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Calonne2019)

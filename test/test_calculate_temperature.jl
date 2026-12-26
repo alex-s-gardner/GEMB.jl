@@ -1329,7 +1329,8 @@ end
         0.0, 265.6493161009602, 666.3059150388111, 271.9983272291643, 2.9678142709475144,
         1500.3422313483916, 2.0, 10.0, 0.0, 0.0, 0.0, 114.26027501296309, 0.0, 0.1,
         978.8633098173668, 270.3834615846408, 0.0, NaN, NaN, NaN)
-    mp = GEMB.ModelParameters(thermal_solver=GEMB.ImplicitThermal())
+    # The column carries no layer age, so the conductivity must not need one.
+    mp = GEMB.ModelParameters(thermal_solver=GEMB.ImplicitThermal(), thermal_conductivity_method=:Calonne2019Air)
 
     t_in = copy(temperature)
     M1 = density[1] * dz[1]

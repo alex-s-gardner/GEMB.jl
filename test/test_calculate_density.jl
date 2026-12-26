@@ -934,7 +934,7 @@ end
     end
     @test mp0.crocus_handoff_rule === :density && mp0.crocus_handoff_law === :GSFC2020
     @test mp0.crocus_overburden_factor == 0.7
-    @test mp0.new_snow_wind_factor == GEMB.NEW_SNOW_WIND_FACTOR_CALIBRATION == 1.75
+    @test mp0.new_snow_wind_factor == GEMB.NEW_SNOW_WIND_FACTOR_CALIBRATION == 1.0
     # The published handoff sets the same fields, and differs only in the overburden factor.
     @test keys(GEMB.CROCUS_PUBLISHED_HANDOFF) == keys(GEMB.CROCUS_FIRN_CALIBRATION)
     @test Base.structdiff(GEMB.CROCUS_PUBLISHED_HANDOFF, (; crocus_overburden_factor = 0)) ==

@@ -544,8 +544,7 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     new_snow_density::Float64 = 350.0
     # Factor on the wind term of `:vanKampenhout2017` and `:vanKampenhout2017SNOTEL`
     # (`vankampenhout_density_wind`); 1 is the published amplitude, 0 removes the term. The
-    # default, 1.75, is the firn-core calibration of the GEMB v2.0 paper, fitted together with
-    # `CROCUS_FIRN_CALIBRATION`.
+    # default is `NEW_SNOW_WIND_FACTOR_CALIBRATION`.
     new_snow_wind_factor::Float64 = NEW_SNOW_WIND_FACTOR_CALIBRATION
     # Density of pure ice [kg m-3]. 917 is the value used by both the Community Firn Model
     # (`constants.py`) and IMAU-FDM (`constants.toml`), and is the pure-ice density the
@@ -584,13 +583,15 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # cold, low-density snow. `:Sturm` gives the lowest conductivity of the five — 0.56
     # against the 2019 forms' 0.91 W m-1 K-1 at 243 K and ρ = 550 — so selecting it damps the
     # seasonal wave. `:SturmCalonne2019` uses Sturm for snow and the Calonne (2019) firn branch for
-    # firn, joined by Calonne's logistic weight. `:SturmCalonne2019Age` uses `:SturmCalonne2019`
-    # for snow younger than `conductivity_firn_age` [d] and `conductivity_firn_method`
-    # (`:Calonne2019` or `:Marchenko2019`) for older snow and firn.
+    # firn, joined by Calonne's logistic weight. `:SturmCalonne2019Age`, the default, uses
+    # `:SturmCalonne2019` for snow younger than `conductivity_firn_age` [d] and
+    # `conductivity_firn_method` (`:Calonne2019` or `:Marchenko2019`) for older snow and firn. The
+    # defaults (`:Marchenko2019` after 180 d) are the best performing of these against the
+    # weather-station temperature profiles and firn cores of the GEMB v2.0 paper.
     # See `thermal_conductivity`.
-    thermal_conductivity_method::Symbol = :Calonne2019Air
-    conductivity_firn_age::Float64 = 365.0
-    conductivity_firn_method::Symbol = :Calonne2019
+    thermal_conductivity_method::Symbol = :SturmCalonne2019Age
+    conductivity_firn_age::Float64 = 180.0
+    conductivity_firn_method::Symbol = :Marchenko2019
     # Wind pumping of dry firn: an added conductivity from the cyclic air flow wind drives through
     # the pores over surface relief of wavelength `ventilation_wavelength` [m] (Colbeck, 1989).
     # `ventilation_factor` ≈ 2.9 H/λ, the relief aspect ratio term of the surface pressure
@@ -635,10 +636,12 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # `:FlannerZender2006`/`:hybrid`, and of the Brun (1989) wet metamorphism on the other grain
     # settings. The law's f³ dependence on liquid fraction gives surface snow only a few µm per day
     # at the liquid content a melting surface cell holds, stalling its radius near 0.3–0.6 mm, below
-    # the ~1 mm of melt-freeze snow (Domine et al. 2007). 30 brings free-run summer snow albedo at
-    # 62 on-ice weather stations to within 0.01 of observation on clear days, leaving dry snow
-    # unchanged (< 0.006).
-    wet_growth_factor::Float64 = 30.0
+    # the ~1 mm of melt-freeze snow (Domine et al. 2007). The default, 1, is the published law; it
+    # scores best on the weather-station temperature and density profiles and on seasonal-snow
+    # melt-out of the GEMB v2.0 paper. Larger values (30 brings free-run summer snow albedo at 62
+    # on-ice weather stations to within 0.01 of observation on clear days) trade melt-out timing for
+    # post-peak snow density.
+    wet_growth_factor::Float64 = 1.0
 
     # --- Melt & Water ---
     # `:ColeouLesaffre` (the default) makes the irreducible water content density-dependent
@@ -764,11 +767,15 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # hundreds of metres of solid ice. The depth actually chosen is `sum(profile[:dz])`,
     # which is what stays fixed for the run — nothing downstream reads this field.
     column_depth_max::Float64 = 250.0
-    # Floor on the climate-derived column depth [m] (`_derive_column_depth`).
-    column_depth_min::Float64 = 0.0
+    # Floor on the climate-derived column depth [m] (`_derive_column_depth`); `column_depth_max`
+    # still caps the depth when it is the smaller. 50 m keeps the base
+    # of an ice column below the depth the annual thermal wave reaches, which the zero-flux spin-up
+    # base needs to settle on the column's mean temperature.
+    column_depth_min::Float64 = 50.0
     # Lower boundary of the spin-up: `:fixed` holds the base at the first guess's temperature,
-    # `:zero_flux` moves it to the temperature at which no net heat crosses it. See `gemb_spinup`.
-    spinup_base_temperature::Symbol = :fixed
+    # `:zero_flux` (the default) moves it to the temperature at which no net heat crosses it. See
+    # `gemb_spinup`.
+    spinup_base_temperature::Symbol = :zero_flux
     column_zy::Float64 = 1.10
 
     # --- Ice Dynamics ---

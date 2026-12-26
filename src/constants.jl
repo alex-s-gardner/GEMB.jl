@@ -164,10 +164,11 @@ const CROCUS_FIRN_CALIBRATION = (;
 """
     NEW_SNOW_WIND_FACTOR_CALIBRATION
 
-The default `new_snow_wind_factor`: the factor on the wind term of the fresh-snow density from
-the firn-core calibration of the GEMB v2.0 paper, fitted together with `CROCUS_FIRN_CALIBRATION`.
+The default `new_snow_wind_factor`: the published amplitude of the van Kampenhout et al. (2017)
+wind term, which with `CROCUS_FIRN_CALIBRATION` scores best on the weather-station profiles, firn
+cores and seasonal snow of the GEMB v2.0 paper.
 """
-const NEW_SNOW_WIND_FACTOR_CALIBRATION = 1.75
+const NEW_SNOW_WIND_FACTOR_CALIBRATION = 1.0
 
 """
     CROCUS_FIRN_WIND_PACKING

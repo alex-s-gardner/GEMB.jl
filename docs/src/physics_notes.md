@@ -81,18 +81,14 @@ Two departures from the published law:
   change its temperature and accumulation sensitivity about a reference climate (258.15 K,
   600 kg m⁻² yr⁻¹) at which they leave the rate unchanged, and `crocus_overburden_factor`
   scales the Crocus viscous strain rate above 350 kg m⁻³, ramped in from 300.
-- The defaults (`CROCUS_FIRN_CALIBRATION` with `new_snow_wind_factor = 1.75` and no wind
-  packing) are the final firn calibration of the GEMB v2.0 paper, on ERA5-Land corrected
-  toward on-ice weather stations. The handoff keeps the published `:GSFC2020` law and rates;
-  only two factors are fitted. `new_snow_wind_factor` (1.75) makes snow deposited in wind
-  denser, and `crocus_overburden_factor` (0.7) slows the Crocus compaction of near-surface firn.
-  Both are needed: a denser deposit alone makes the whole column too dense, and slower
-  compaction alone makes the top metre lighter still. They were chosen on a 30-point grid by a
-  rule fixed beforehand: the settings within 0.03 m of the lowest layered firn-air-content error
-  over the ice-sheet cores, and among those the smallest median top-metre density bias. On the
-  ice-sheet cores the median top-metre bias is −13 kg m⁻³ against −77 with the published
-  factors, and the median 20 m firn-air-content bias is −0.03 m; on the independent glacier
-  cores it is −0.04 m. The factors are a best-performing set, not physically identified values.
+- The defaults (`CROCUS_FIRN_CALIBRATION` with `new_snow_wind_factor = 1`, the published wind
+  amplitude, and no wind packing) are the best-performing configuration of the GEMB v2.0 paper,
+  on ERA5-Land corrected toward on-ice weather stations, scored together with the
+  `:SturmCalonne2019Age`/`:Marchenko2019` conductivity, `wet_growth_factor = 1` and the zero-flux
+  spin-up base on weather-station temperature and density profiles, firn cores and seasonal snow.
+  The handoff keeps the published `:GSFC2020` law and rates; `crocus_overburden_factor` (0.7)
+  slows the Crocus compaction of near-surface firn and is the one fitted factor. It is a
+  best-performing value, not a physically identified one.
 
 The paper's `c_η = 250` and its `f2`, with Crocus's gate, are used, where the Community Firn
 Model hardcodes `f2 = 4` and adopts van Kampenhout et al. (2017)'s retuned `c_η = 358`.
@@ -234,7 +230,7 @@ every setting but `:FlannerZender2006`. Because `:ArthernB` densification goes a
 | `:vanKampenhout2017` | `ρ_T(T_air) + 266.861·(½(1 + tanh(U₁₀/5)))^8.8`, van Kampenhout et al. (2017) eqs. 2–4 |
 | `:vanKampenhout2017SNOTEL` (default) | `56 + 0.85·(clamp(ΔT, −8, 2) + 15)^1.5 + ρ_W(U₁₀)`: the vK17 form refitted to SNOTEL snowfall days |
 
-In both `:vanKampenhout2017` forms, `new_snow_wind_factor` (default 1.75, the GEMB v2.0 firn calibration; 1 is the published amplitude)
+In both `:vanKampenhout2017` forms, `new_snow_wind_factor` (default 1, the published amplitude)
 multiplies the wind term `ρ_W(U₁₀)`; 0 removes it.
 
 `:Pahaut` is Pahaut (1975) as implemented in Crocus, via Lafaysse et al. (2026) eq. 35. It is

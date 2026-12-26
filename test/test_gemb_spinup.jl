@@ -181,10 +181,10 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
         @test all(parent(prof[:density]) .== mp.density_ice)
         @test all(parent(prof[:temperature]) .<= 273.15 + 1e-9)
 
-        # No firn to resolve, so the derived column collapses to the thermal floor:
-        # deep enough for the annual wave, far shallower than the 250 m default. The
-        # derived depth is read off the grid, which is where it lives.
-        @test sum(prof[:dz]) < 0.2 * mp.column_depth_max
+        # No firn to resolve, so the derived column collapses to `column_depth_min`, the floor
+        # for an ice column, far shallower than the 250 m ceiling. The derived depth is read off
+        # the grid, which ends on the first cell boundary past the floor.
+        @test sum(prof[:dz]) < mp.column_depth_min + 5.0
         @test sum(prof[:dz]) >= mp.column_ztop
     end
 
@@ -388,7 +388,9 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
             time, fill(255.0, n), fill(85000.0, n), fill(0.5, n), fill(3.0, n),
             fill(50.0, n), fill(180.0, n), fill(80.0, n);
             temperature_air_mean=255.0, wind_speed_mean=3.0, precipitation_mean=182.6)
-        params = initialize_parameters(output_frequency=:last)
+        # A fixed base: rerunning the final cycle below must reproduce it exactly, which a base
+        # that moves between cycles does not.
+        params = initialize_parameters(output_frequency=:last, spinup_base_temperature=:fixed)
         profile = initialize_profile(params, forcing)
 
         # No convergence check → runs the whole year budget, converged=false.
@@ -500,7 +502,9 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
             temperature_air_mean=255.0, wind_speed_mean=3.0, precipitation_mean=182.6)
         # The close-off age and windows measured below are those of the Community Firn Model
         # snow configuration's initial guess.
-        params = initialize_parameters(; output_frequency=:last, CFM_SNOW...)
+        # A fixed base, so the cycle counts below measure the convergence criteria alone.
+        params = initialize_parameters(; output_frequency=:last, spinup_base_temperature=:fixed,
+            CFM_SNOW...)
         profile = initialize_profile(params, forcing)
 
         # Drift alone, loose tolerance. It cannot fire before the window is full, so the
@@ -593,7 +597,8 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
             time, fill(255.0, n), fill(85000.0, n), fill(0.5, n), fill(3.0, n),
             fill(50.0, n), fill(180.0, n), fill(80.0, n);
             temperature_air_mean=255.0, wind_speed_mean=3.0, precipitation_mean=182.6)
-        params = initialize_parameters(output_frequency=:last)
+        # A fixed base, so the cycle counts below measure the convergence criteria alone.
+        params = initialize_parameters(output_frequency=:last, spinup_base_temperature=:fixed)
         profile = initialize_profile(params, forcing)
 
         @testset "FAC sensitivity to mean density scales with depth" begin
@@ -863,13 +868,14 @@ end
     include(joinpath(@__DIR__, "synthetic_seasonal_forcing.jl"))
     cf = synthetic_seasonal_forcing(years = 3)
     mp = initialize_parameters()
+    @test mp.spinup_base_temperature === :zero_flux
     p0 = initialize_profile(mp, cf; depth_minimum = 40.0)
     @test_throws "base_temperature must be :fixed or :zero_flux" gemb_spinup(p0, cf, mp; base_temperature = :free)
     @test_throws "base_temperature_tolerance must be positive" gemb_spinup(p0, cf, mp; base_temperature = :zero_flux,
         base_temperature_tolerance = 0.0)
     # Fixed base: the base temperature is unchanged by spinup, to rounding: a merge into the bottom cell averages
     # enthalpies and can move it by an ulp before the Dirichlet condition restores it.
-    pf = gemb_spinup(p0, cf, mp; simulation_years_maximum = 300)
+    pf = gemb_spinup(p0, cf, mp; simulation_years_maximum = 300, base_temperature = :fixed)
     @test parent(pf[:temperature])[end] ≈ parent(p0[:temperature])[end] atol = 1e-9
     @test GEMB.DD.metadata(pf).spinup_base_temperature === :fixed
     finals = Float64[]
