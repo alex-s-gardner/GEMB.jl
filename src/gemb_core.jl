@@ -212,7 +212,7 @@ function gemb_core(state, cfs::ClimateForcingStep, mp::ModelParameters, verbose:
     temperature, longwave_upward, heat_flux_sensible, heat_flux_latent, heat_flux_basal,
         evaporation_condensation, evaporation_condensation_liquid, refreeze_thermal =
         calculate_temperature(temperature, dz, density, water[1], grain_radius,
-            shortwave_flux, cfs, mp, verbose, thermal_workspace; water)
+            shortwave_flux, cfs, mp, verbose, thermal_workspace; water, age)
     # Pore water the solve froze itself (see `_wet_cell_handoff!`) is refreeze like the rest;
     # under the SNICAR aging it enters the grain radius as `calculate_melt`'s refreeze does.
     refreeze_thermal_count = 0

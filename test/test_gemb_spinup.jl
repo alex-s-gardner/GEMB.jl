@@ -856,3 +856,46 @@ end
     @test tol(NaN) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR
     @test tol(0.0) == GEMB.SPINUP_DRIFT_FAC_PER_YEAR
 end
+
+# The zero-flux base: after a converged spinup the base is at the cycle-mean temperature below the active layer,
+# and is reached from starts offset from the first guess in either direction.
+@testset "gemb_spinup: zero-flux base temperature" begin
+    include(joinpath(@__DIR__, "synthetic_seasonal_forcing.jl"))
+    cf = synthetic_seasonal_forcing(years = 3)
+    mp = initialize_parameters()
+    p0 = initialize_profile(mp, cf; depth_minimum = 40.0)
+    @test_throws "base_temperature must be :fixed or :zero_flux" gemb_spinup(p0, cf, mp; base_temperature = :free)
+    @test_throws "base_temperature_tolerance must be positive" gemb_spinup(p0, cf, mp; base_temperature = :zero_flux,
+        base_temperature_tolerance = 0.0)
+    # Fixed base: the base temperature is unchanged by spinup, to rounding: a merge into the bottom cell averages
+    # enthalpies and can move it by an ulp before the Dirichlet condition restores it.
+    pf = gemb_spinup(p0, cf, mp; simulation_years_maximum = 300)
+    @test parent(pf[:temperature])[end] ≈ parent(p0[:temperature])[end] atol = 1e-9
+    @test GEMB.DD.metadata(pf).spinup_base_temperature === :fixed
+    finals = Float64[]
+    for offset in (-3.0, 3.0)
+        p = deepcopy(p0); parent(p[:temperature])[end] += offset
+        s = gemb_spinup(p, cf, mp; simulation_years_maximum = 300, base_temperature = :zero_flux)
+        m = GEMB.DD.metadata(s)
+        @test m.spinup_converged
+        @test m.spinup_base_temperature === :zero_flux
+        @test m.spinup_final_base_step < GEMB.SPINUP_BASE_TEMPERATURE_TOLERANCE
+        T = parent(s[:temperature])
+        push!(finals, T[end])
+        @test T[end] <= GEMB.CtoK
+        # One more cycle at the spun-up base: its cycle-mean temperature below the active layer is the base's, and
+        # the mean heat across the base is small.
+        o = gemb(s, cf, initialize_parameters(; output_frequency = :monthly))
+        z = maximum(parent(o[:percolation_depth])) + GEMB.SPINUP_BASE_ACTIVE_MARGIN
+        @test abs(GEMB._cycle_mean_temperature(o, z) - T[end]) < 0.1
+        @test abs(sum(parent(o[:heat_flux_basal])) / length(parent(o[:heat_flux_basal]))) < 0.02
+    end
+    @test abs(finals[1] - finals[2]) < 0.1
+    # Meltwater reaching the bottom of the column: the base takes the cycle-mean temperature of the bottom cell.
+    o = gemb(p0, cf, initialize_parameters(; output_frequency = :monthly))
+    parent(o[:percolation_depth]) .= sum(parent(p0[:dz]))
+    pw = deepcopy(p0); hw = Tuple{Float64,Float64}[]
+    GEMB._zero_flux_base_update!(pw, o, hw, mp)
+    @test hw[1][2] ≈ GEMB._cycle_mean_temperature(o, sum(parent(p0[:dz])) - parent(p0[:dz])[end] / 2)
+    @test parent(pw[:temperature])[end] ≈ min(hw[1][2], GEMB.CtoK)
+end

@@ -267,3 +267,124 @@ end
         @test GEMB.thermal_conductivity(418.0, ρ, mp) == k0
     end
 end
+
+@testset "SturmCalonne2019 method" begin
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
+    @test GEMB.validate_parameters(mp) === nothing
+    T_ref = GEMB.CONDUCTIVITY_T_REF
+    θ(ρ) = 1 / (1 + exp(-0.04 * (ρ - 450)))
+    sturm(ρ) = ρ <= 156 ? 0.023 + 0.234e-3 * ρ : 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2
+    firn(ρ) = 2.107 + 0.003618 * (ρ - 917)
+    scale = 9.828 * exp(-5.7e-3 * T_ref) / 2.107
+    for ρ in (100.0, 156.0, 157.0, 300.0, 450.0, 600.0, 830.0)
+        @test GEMB.thermal_conductivity(T_ref, ρ, mp) ≈ scale * ((1 - θ(ρ)) * sturm(ρ) + θ(ρ) * firn(ρ)) rtol = 1e-12
+    end
+    # Continuous into ice: K_ice(T) at the ice density, at any temperature.
+    for T in (230.0, 263.15, 273.15)
+        @test GEMB.thermal_conductivity(T, 917.0, mp) ≈ 9.828 * exp(-5.7e-3 * T) rtol = 1e-7
+    end
+    # Above the transition it is the Calonne (2019) firn branch: within 0.5 % of :Calonne2019 by 700 kg m-3.
+    mc = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Calonne2019)
+    @test isapprox(GEMB.thermal_conductivity(250.0, 700.0, mp), GEMB.thermal_conductivity(250.0, 700.0, mc); rtol = 5e-3)
+    # In snow it is the Sturm fit: below :Calonne2019 at 400 kg m-3.
+    @test GEMB.thermal_conductivity(T_ref, 400.0, mp) < GEMB.thermal_conductivity(T_ref, 400.0, mc)
+    # The vector method agrees with the scalar one.
+    ρs = [120.0, 350.0, 700.0, 917.0]; Ts = [250.0, 255.0, 260.0, 265.0]
+    @test GEMB.thermal_conductivity(Ts, ρs, mp) ≈ [GEMB.thermal_conductivity(t, r, mp) for (t, r) in zip(Ts, ρs)]
+end
+
+@testset "SturmCalonne2019Age method" begin
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019Age)
+    @test GEMB.validate_parameters(mp) === nothing
+    ms = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
+    mc = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Calonne2019)
+    T = [250.0, 250.0, 250.0, 250.0]; ρ = [350.0, 350.0, 350.0, 350.0]
+    a = mp.conductivity_firn_age
+    K = GEMB.thermal_conductivity(T, ρ, mp; age=[0.0, a - 30, a + 30, 5a])
+    ks = GEMB.thermal_conductivity(250.0, 350.0, ms); kc = GEMB.thermal_conductivity(250.0, 350.0, mc)
+    @test K[1] == ks && K[2] == ks
+    @test K[3] == kc && K[4] == kc
+    # Continuous across the ramp: the midpoint is the mean of the two forms.
+    @test GEMB.thermal_conductivity([250.0], [350.0], mp; age=[a])[1] ≈ (ks + kc) / 2
+    # Snow (Sturm) is the less conductive of the two at polar-firn densities.
+    @test ks < kc
+    @test_throws "needs the layer age" GEMB.thermal_conductivity(T, ρ, mp)
+    # The scalar method has no age and gives the firn value.
+    @test GEMB.thermal_conductivity(250.0, 350.0, mp) == kc
+    @test_throws "conductivity_firn_age must exceed 30 d" GEMB.validate_parameters(
+        GEMB.ModelParameters(thermal_conductivity_method=:SturmCalonne2019Age, conductivity_firn_age=10.0))
+end
+
+@testset "SturmCalonne2019Age with the Marchenko2019 firn branch" begin
+    mp = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019Age,
+        conductivity_firn_method=:Marchenko2019)
+    @test GEMB.validate_parameters(mp) === nothing
+    mm = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:Marchenko2019)
+    ms = GEMB.ModelParameters(density_ice=917.0, thermal_conductivity_method=:SturmCalonne2019)
+    a = mp.conductivity_firn_age
+    K = GEMB.thermal_conductivity([250.0, 250.0], [450.0, 450.0], mp; age=[0.0, 5a])
+    @test K[1] == GEMB.thermal_conductivity(250.0, 450.0, ms)
+    @test K[2] == GEMB.thermal_conductivity(250.0, 450.0, mm)
+    @test_throws "conductivity_firn_method must be Calonne2019 or Marchenko2019" GEMB.validate_parameters(
+        GEMB.ModelParameters(thermal_conductivity_method=:SturmCalonne2019Age, conductivity_firn_method=:Sturm))
+end
+
+@testset "ventilation conductivity (wind pumping)" begin
+    mp0 = GEMB.ModelParameters()
+    @test mp0.ventilation_factor == 0.0
+    mp = GEMB.ModelParameters(ventilation_factor=1.0, ventilation_wavelength=5.0)
+    @test GEMB.validate_parameters(mp) === nothing
+    dz = fill(0.25, 12); ρ = fill(350.0, 12); W = zeros(12); r = fill(0.3, 12)
+    K0 = fill(0.25, 12)
+    # Off: unchanged.
+    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp0) == K0
+    K = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp)
+    ΔK = K .- K0
+    # Closed form at the first cell centre.
+    k = 3.0 * (0.3e-3)^2 * exp(-0.013 * 350.0)
+    expected = 1.0 * 1.0 * GEMB.HEAT_CAPACITY_AIR * (1.0 * 10.0^2) / GEMB.VISCOSITY_AIR * k * exp(-2π * 0.125 / 5.0)
+    @test ΔK[1] ≈ expected rtol = 1e-12
+    # Coarse snow under strong wind: the flux is held at the Darcy limit ρ_a q 2r/μ = 1.
+    rc = fill(1.5, 12); Kc = GEMB.ventilation_conductivity!(copy(K0), dz, fill(150.0, 12), W, rc, 25.0, 1.0, mp)
+    qmax = GEMB.VISCOSITY_AIR / (1.0 * 2 * 1.5e-3)
+    @test Kc[1] - K0[1] ≈ GEMB.HEAT_CAPACITY_AIR * qmax * 5.0 / (2π) rtol = 1e-12
+    # α scales the pressure, hence the uncapped flux, linearly.
+    mp3 = GEMB.ModelParameters(ventilation_factor=0.3, ventilation_wavelength=5.0)
+    K3 = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp3)
+    @test K3[1] - K0[1] ≈ 0.3 * ΔK[1] rtol = 1e-12
+    # Decays with depth as exp(-2π dz/λ) per cell and stops below 3λ/2π (2.39 m: 10 cells).
+    @test ΔK[2] / ΔK[1] ≈ exp(-2π * 0.25 / 5.0) rtol = 1e-12
+    @test all(ΔK[1:10] .> 0) && all(ΔK[11:12] .== 0)
+    # Scales with U² and with the factor.
+    K2 = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 5.0, 1.0, mp)
+    @test (K2[1] - K0[1]) ≈ ΔK[1] / 4 rtol = 1e-12
+    # Stops at wet or impermeable cells.
+    Ww = copy(W); Ww[3] = 1.0
+    Kw = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, Ww, r, 10.0, 1.0, mp)
+    @test all(Kw[1:2] .> K0[1:2]) && all(Kw[3:end] .== K0[3:end])
+    ρi = copy(ρ); ρi[2] = 900.0
+    Ki = GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mp)
+    @test Ki[1] > K0[1] && all(Ki[2:end] .== K0[2:end])
+    @test_throws "ventilation_factor must be non-negative" GEMB.validate_parameters(GEMB.ModelParameters(ventilation_factor=-1.0))
+end
+
+@testset "ventilation: impermeable base" begin
+    dz = fill(0.25, 12); ρ = fill(350.0, 12); W = zeros(12); r = fill(0.3, 12); K0 = fill(0.25, 12)
+    mp = GEMB.ModelParameters(ventilation_factor=0.1, ventilation_wavelength=5.0)
+    a = 2π / 5.0
+    # Ice from 0.75 m (cell 4): the flux follows sinh(a(D - z))/cosh(aD) and stops at the base.
+    ρi = copy(ρ); ρi[4:end] .= 900.0
+    K = GEMB.ventilation_conductivity!(copy(K0), dz, ρi, W, r, 10.0, 1.0, mp)
+    Kdeep = GEMB.ventilation_conductivity!(copy(K0), dz, ρ, W, r, 10.0, 1.0, mp)
+    D = 0.75
+    for (i, zc) in ((1, 0.125), (2, 0.375), (3, 0.625))
+        @test (K[i] - K0[i]) / (Kdeep[i] - K0[i]) ≈ (sinh(a * (D - zc)) / cosh(a * D)) / exp(-a * zc) rtol = 1e-10
+    end
+    @test all(K[4:end] .== K0[4:end])
+    # Each cell above the base gets less than in deep firn, the more so the nearer the base.
+    r1 = (K[1] - K0[1]) / (Kdeep[1] - K0[1]); r3 = (K[3] - K0[3]) / (Kdeep[3] - K0[3])
+    @test 0 < r3 < r1 < 1
+    # A base far below the e^-3 depth leaves the deep-firn profile.
+    ρf = copy(ρ); ρf[12] = 900.0
+    @test GEMB.ventilation_conductivity!(copy(K0), dz, ρf, W, r, 10.0, 1.0, mp) ≈ Kdeep rtol = 1e-3
+end

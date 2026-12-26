@@ -705,6 +705,28 @@ does not exceed 1.25.
 end
 
 """
+    _redeposition_on_ice(dz, density, mp) -> Bool
+
+Whether `mp.redeposition_ice_depth` [m] is positive and a cell at or above `mp.impermeable_density`
+starts within that depth of the surface: the snow then lies on (near-)impermeable ice, as on an
+ablation zone or a glacier in winter, rather than on a column of firn. Snow over ice is
+thin, saturates in spring, and its wind packing is limited by the fetch of the snow cover; snow
+over firn is the polar wind-slab case Keenan et al. (2021) calibrated against. 0 (the default)
+applies redeposition everywhere.
+"""
+@inline function _redeposition_on_ice(dz, density, mp::ModelParameters)
+    d = mp.redeposition_ice_depth
+    d > 0.0 || return false
+    z = 0.0
+    for i in eachindex(dz)
+        z >= d && return false
+        density[i] >= mp.impermeable_density - D_TOLERANCE && return true
+        z += dz[i]
+    end
+    return false
+end
+
+"""
     apply_redeposition!(cols, cfs, mp) -> (0.0, 0.0)
 
 Wind packing of near-surface snow by erosion and redeposition, the SNOWPACK scheme of Keenan
@@ -726,6 +748,8 @@ Per step:
    `mp.drift_fetch_length`.
    With `mp.redeposition_temperature_taper`, `M` is multiplied by
    [`redeposition_temperature_factor`](@ref) of the air temperature.
+   Nothing is eroded where the snow lies on ice: see [`_redeposition_on_ice`](@ref)
+   (`mp.redeposition_ice_depth`).
 5. `M` is taken from the top of the column down. Erosion stops at the first cell that is wet
    or whose own threshold is at or above `U₅`, or when `M` is used up. Of a cell of mass `m`,
    the reworked mass `m_r = min(M, m)` is redeposited in the same cell at
@@ -783,6 +807,7 @@ function apply_redeposition!(cols::NamedTuple, cfs::ClimateForcingStep, mp::Mode
 
     i1 = first(eachindex(dz))
     (water[i1] > WATER_TOLERANCE || wind_5m <= _cell_threshold(i1)) && return 0.0, 0.0
+    _redeposition_on_ice(dz, density, mp) && return 0.0, 0.0
 
     u_star = saltation_friction_velocity(wind_10m)
     u_star_threshold = u_star * _cell_threshold(i1) / wind_5m

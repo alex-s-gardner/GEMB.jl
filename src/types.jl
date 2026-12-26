@@ -583,8 +583,21 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # equation (`conductivity: "Calonne2019"`), which omits that ratio; the two differ only in
     # cold, low-density snow. `:Sturm` gives the lowest conductivity of the five — 0.56
     # against the 2019 forms' 0.91 W m-1 K-1 at 243 K and ρ = 550 — so selecting it damps the
-    # seasonal wave. See `thermal_conductivity`.
+    # seasonal wave. `:SturmCalonne2019` uses Sturm for snow and the Calonne (2019) firn branch for
+    # firn, joined by Calonne's logistic weight. `:SturmCalonne2019Age` uses `:SturmCalonne2019`
+    # for snow younger than `conductivity_firn_age` [d] and `conductivity_firn_method`
+    # (`:Calonne2019` or `:Marchenko2019`) for older snow and firn.
+    # See `thermal_conductivity`.
     thermal_conductivity_method::Symbol = :Calonne2019Air
+    conductivity_firn_age::Float64 = 365.0
+    conductivity_firn_method::Symbol = :Calonne2019
+    # Wind pumping of dry firn: an added conductivity from the cyclic air flow wind drives through
+    # the pores over surface relief of wavelength `ventilation_wavelength` [m] (Colbeck, 1989).
+    # `ventilation_factor` ≈ 2.9 H/λ, the relief aspect ratio term of the surface pressure
+    # perturbation (0.07 for drifts to 0.44 for ripples); 0 (the default) switches it off. See
+    # `ventilation_conductivity!`.
+    ventilation_factor::Float64 = 0.0
+    ventilation_wavelength::Float64 = 5.0
 
     # --- Heat Capacity ---
     # Specific heat capacity of the load-bearing ice matrix, applied to snow, firn, and ice
@@ -675,6 +688,9 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # models with the lowest firn-temperature error at the RetMIP ice-slab site KAN_U
     # (Vandecrux et al., 2020): `:ZuoOerlemans` by DMIHH, `:Darcy` by GEUS.
     runoff_method::Symbol = :instantaneous
+    # Water held up by an impermeable layer refreezes onto it, as superimposed ice, up to the layer's
+    # cold content, instead of running off at once. See `_superimpose!`.
+    superimposed_ice::Bool = false
     # Cap on how full a cell may get, as a fraction of its pore space. 1.0 permits full
     # saturation. Only read when `runoff_method !== :instantaneous`. See `pore_capacity`.
     pore_saturation_max::Float64 = 1.0
@@ -683,6 +699,9 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     albedo_method::Symbol = :GardnerSharp
     albedo_density_threshold::Float64 = Inf
     shortwave_subsurface_absorption::Bool = false
+    # Under `shortwave_subsurface_absorption`, absorb all shortwave in the top cell when that cell is ice. `false`
+    # lets shortwave penetrate bare ice by the ice extinction coefficient as it does snow and firn.
+    shortwave_surface_on_ice::Bool = true
     albedo_snow::Float64 = 0.85
     albedo_ice::Float64 = 0.48
     albedo_fixed::Float64 = 0.85
@@ -745,6 +764,11 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # hundreds of metres of solid ice. The depth actually chosen is `sum(profile[:dz])`,
     # which is what stays fixed for the run — nothing downstream reads this field.
     column_depth_max::Float64 = 250.0
+    # Floor on the climate-derived column depth [m] (`_derive_column_depth`).
+    column_depth_min::Float64 = 0.0
+    # Lower boundary of the spin-up: `:fixed` holds the base at the first guess's temperature,
+    # `:zero_flux` moves it to the temperature at which no net heat crosses it. See `gemb_spinup`.
+    spinup_base_temperature::Symbol = :fixed
     column_zy::Float64 = 1.10
 
     # --- Ice Dynamics ---
@@ -785,6 +809,10 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     # dependence of wind densification (`redeposition_temperature_factor`). Read only under
     # `:Keenan2021`.
     redeposition_temperature_taper::Bool = CROCUS_FIRN_WIND_PACKING.redeposition_temperature_taper
+    # Depth [m] within which a cell at or above `impermeable_density` stops the `:Keenan2021`
+    # redeposition: snow on ice (ablation zones, glaciers in winter) is not reworked. 0 applies it
+    # everywhere. See `_redeposition_on_ice`.
+    redeposition_ice_depth::Float64 = 0.0
     # Whether the blowing-snow scheme also sublimates suspended snow after Gordon et al.
     # (2006), as Crocus implements it (Lafaysse et al., 2026 eqs. 67-68). Unlike the compaction
     # path this removes mass from the surface cell and consumes latent heat, so it appears in

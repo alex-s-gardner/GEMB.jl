@@ -90,7 +90,12 @@ function validate_parameters(mp::ModelParameters)
     @assert mp.stable_richardson_max > 0 "stable_richardson_max must be positive (got $(mp.stable_richardson_max)); use Inf for no limit"
 
     # Thermal conductivity
-    @assert mp.thermal_conductivity_method in (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019) "thermal_conductivity_method must be one of: Sturm, Calonne, Calonne2019, Calonne2019Air, Marchenko2019"
+    @assert mp.thermal_conductivity_method in (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019, :SturmCalonne2019, :SturmCalonne2019Age) "thermal_conductivity_method must be one of: Sturm, Calonne, Calonne2019, Calonne2019Air, Marchenko2019, SturmCalonne2019, SturmCalonne2019Age"
+    @assert mp.ventilation_factor >= 0 "ventilation_factor must be non-negative (got $(mp.ventilation_factor))"
+    @assert mp.ventilation_wavelength > 0 "ventilation_wavelength must be positive (got $(mp.ventilation_wavelength))"
+    @assert mp.redeposition_ice_depth >= 0 "redeposition_ice_depth must be non-negative (got $(mp.redeposition_ice_depth))"
+    @assert mp.conductivity_firn_method in (:Calonne2019, :Marchenko2019) "conductivity_firn_method must be Calonne2019 or Marchenko2019 (got $(mp.conductivity_firn_method))"
+    @assert mp.conductivity_firn_age > 30 "conductivity_firn_age must exceed 30 d, the half-width of its ramp (got $(mp.conductivity_firn_age))"
 
     # Explicit thermal sub-step safety factor. Bounded in (0, 1]: it scales a limit that is
     # already an upper bound, so exceeding 1 would run the explicit scheme knowingly unstable,
@@ -164,6 +169,8 @@ function validate_parameters(mp::ModelParameters)
     @assert 0 <= mp.column_dzmin <= 0.2
     @assert 0 <= mp.column_dzmax <= 0.2
     @assert 0 <= mp.column_depth_max <= 1000
+    @assert 0 <= mp.column_depth_min <= mp.column_depth_max "column_depth_min must be in [0, column_depth_max] (got $(mp.column_depth_min))"
+    @assert mp.spinup_base_temperature in (:fixed, :zero_flux) "spinup_base_temperature must be :fixed or :zero_flux (got :$(mp.spinup_base_temperature))"
     @assert 1 <= mp.column_zy <= 2
 
     # Ice dynamics. The bound is orders of magnitude above any real ice-sheet strain rate
