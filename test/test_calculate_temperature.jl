@@ -1308,3 +1308,44 @@ end
         @test res[1][1] ≈ res[3][1] atol = 0.5
     end
 end
+
+@testset "Implicit solver: condensation on a freezing wet surface" begin
+    # A 1.8 mm wet surface cell at 273.15 K under clear night skies and condensation, from a
+    # seasonal-snow run (`synthetic_seasonal_forcing`, mean 272 K). Its pinned row at `LV`
+    # leaves it 13 J m-2 below the bottom of its freezing plateau; its frozen row at `LS`, which
+    # adds (LS − LV)/LV of the latent flux, leaves it 634 J m-2 above. The surface cell stays at
+    # 273.15 K with all of its water frozen, the energy coming from freezing part of the
+    # condensate.
+    temperature = [273.15, 273.15, 273.15, 273.13036319579834, 273.0862168637182,
+        273.0171640555659, 272.925752310612, 272.8204104800739, 272.7097250120971,
+        272.600996056288]
+    dz = [0.001827348384345158, 0.028028069583804674, 0.03488530253235285,
+        0.04197652883670564, 0.048114085971764635, 0.04985954141594473, 0.05, 0.05, 0.05, 0.05]
+    density = [231.97059811264384, 896.5850437886857, 896.5850787049874, 917.0, 917.0, 917.0,
+        917.0, 917.0, 917.0, 917.0]
+    grain_radius = [1.0947132188688082, 1.0, 1.0, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5]
+    water = [0.08843447366747242; zeros(9)]
+    cfs = GEMB.ClimateForcingStep(3600.0, 280.9486507035952, 70000.0, 0.0, 2.673652626422457,
+        0.0, 265.6493161009602, 666.3059150388111, 271.9983272291643, 2.9678142709475144,
+        1500.3422313483916, 2.0, 10.0, 0.0, 0.0, 0.0, 114.26027501296309, 0.0, 0.1,
+        978.8633098173668, 270.3834615846408, 0.0, NaN, NaN, NaN)
+    mp = GEMB.ModelParameters(thermal_solver=GEMB.ImplicitThermal())
+
+    t_in = copy(temperature)
+    M1 = density[1] * dz[1]
+    W1 = water[1]
+    # `verbose = true` closes the energy budget of every sub-step.
+    T, _, _, heat_flux_latent, _, EC, EC_liquid, refrozen =
+        GEMB.calculate_temperature(temperature, dz, density, water[1], grain_radius,
+            zeros(10), cfs, mp, true; water)
+    @test T[end] === t_in[end]
+    @test refrozen == 0.0
+    @test heat_flux_latent > 0.0
+    # Condensation throughout; part of it is charged at `LS`, as ice.
+    @test EC > 0.0
+    @test 0.0 < EC_liquid < EC
+    # Returned with all of its water still counted as liquid, the cell carries the cold content
+    # of freezing that water: at most the plateau's lower edge.
+    H1 = M1 * GEMB.specific_enthalpy(mp, T[1]) + W1 * GEMB.specific_enthalpy_water(mp)
+    @test H1 <= (M1 + W1) * GEMB.specific_enthalpy(mp, GEMB.CtoK) + GEMB.E_TOLERANCE
+end
