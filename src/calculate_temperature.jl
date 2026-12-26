@@ -395,6 +395,14 @@ enthalpy every wet cell would receive is classified again; where the state diffe
 rewritten and the sub-step solved again, at most twice per wet cell, and a state that has not
 settled by then throws. A dry column takes none of these passes and is unchanged by them.
 
+The surface cell has a fourth state, at the lower edge of its plateau. Under condensation the
+latent flux jumps from `LV` at 273.15 K to `LS` just below it, at the same vapor mass flux. Where
+the energy the cell receives at `LV` would leave it below `H_lo` but at `LS` above it, neither the
+pinned nor the frozen row is consistent: the cell stays pinned at 273.15 K with all of its water
+frozen (`H = H_lo`), and the share of the condensate that freezes, `LS − LV` per kilogram, makes up
+the difference ([`_condensate_freezing_heat`](@ref)). That share is charged at `LS` and the rest at
+`LV`, in the latent flux, the energy update and `evaporation_condensation_liquid`.
+
 ## Sub-stepping
 
 Sub-steps here buy **accuracy, not stability**: backward Euler is first-order and strongly damping,
@@ -665,6 +673,21 @@ function _thermal_solve!(solver::ImplicitThermal,
         # returned averages are exactly what the column received.
         longwave_upward, heat_flux_sensible, heat_flux_latent, latent_heat, _ =
             _surface_energy_balance(T_it[1], emissivity, sfc, cfs, liquid)
+        evaporation_condensation = heat_flux_latent / latent_heat * dt
+        # A pinned surface cell at the lower edge of its plateau freezes the share of its
+        # condensate that brings its enthalpy up to `H_lo` (see the docstring).
+        frozen_share = 0.0
+        @inbounds if mode[1] == WET_CELL_PINNED
+            freezing_heat = _condensate_freezing_heat(heat_flux_latent, latent_heat, dt)
+            if freezing_heat > 0.0
+                F_1 = n > 1 ? A_face[1] * (T_it[2] - T_it[1]) : A_face[1] * (T_bottom - T_it[1])
+                H1_new = H[1] + Q_sw[1] + F_1 + longwave_downward +
+                         (longwave_upward + heat_flux_sensible + heat_flux_latent) * dt
+                H_lo, _ = _wet_cell_plateau(mp, M[1], water[1])
+                H1_new < H_lo && (frozen_share = min((H_lo - H1_new) / freezing_heat, 1.0))
+                heat_flux_latent += frozen_share * freezing_heat / dt
+            end
+        end
         longwave_upward_step = longwave_upward * dt
         thf = (heat_flux_sensible + heat_flux_latent) * dt
         Q_surface = (longwave_downward + longwave_upward_step) + thf
@@ -672,10 +695,9 @@ function _thermal_solve!(solver::ImplicitThermal,
         longwave_upward_cumulative += -longwave_upward_step
         shf_cumulative += heat_flux_sensible * dt
         lhf_cumulative += heat_flux_latent * dt
-        evaporation_condensation = heat_flux_latent / latent_heat * dt
         EC_cumulative += evaporation_condensation
         if latent_heat == LV
-            EC_liquid_cumulative += evaporation_condensation
+            EC_liquid_cumulative += (1.0 - frozen_share) * evaporation_condensation
         end
 
         # Reconciliation: one flux per face, `+F` below and `−F` above, so the column total
@@ -789,6 +811,9 @@ end
 Classify each wet cell by the enthalpy the current iterate `T_it` would give it, and rewrite
 the rows (`M_eff`, `T_old`) of those whose state differs from the one they were solved in.
 Returns whether any changed. `H` is the start-of-sub-step enthalpy and is not modified.
+
+A pinned surface cell stays pinned while freezing its condensate
+([`_condensate_freezing_heat`](@ref)) would hold it on the plateau.
 """
 function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
     T_old::Vector{Float64}, H::Vector{Float64}, M::Vector{Float64},
@@ -797,8 +822,9 @@ function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
     sfc::_ThermalSurface, cfs::ClimateForcingStep, longwave_downward::Float64, dt::Float64,
     mp::ModelParameters, liquid::Bool=true)
 
-    lw, shf, lhf, _, _ = _surface_energy_balance(T_it[1], emissivity, sfc, cfs, liquid)
+    lw, shf, lhf, latent_heat, _ = _surface_energy_balance(T_it[1], emissivity, sfc, cfs, liquid)
     Q_surface = longwave_downward + (lw + shf + lhf) * dt
+    freezing_heat = _condensate_freezing_heat(lhf, latent_heat, dt)
     changed = false
     F_prev = 0.0
     for i in 1:n
@@ -808,10 +834,13 @@ function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
             new_mode = _wet_cell_mode(mp, H_new, M[i], water[i])
             # A pinned cell whose enthalpy leaves the plateau by no more than `E_TOLERANCE`
             # stays pinned: the pinned row lands its enthalpy on the plateau edge to round-off,
-            # and re-classifying that would cycle between the two neighboring states.
+            # and re-classifying that would cycle between the two neighboring states. The
+            # surface cell's lower edge extends by the heat its condensate can give in freezing.
             if mode[i] == WET_CELL_PINNED && new_mode != WET_CELL_PINNED
                 H_lo, H_hi = _wet_cell_plateau(mp, M[i], water[i])
-                max(H_lo - H_new, H_new - H_hi) <= E_TOLERANCE && (new_mode = WET_CELL_PINNED)
+                H_gain = i == 1 ? freezing_heat : 0.0
+                max(H_lo - H_new - H_gain, H_new - H_hi) <= E_TOLERANCE &&
+                    (new_mode = WET_CELL_PINNED)
             end
             if new_mode != mode[i]
                 mode[i] = new_mode
@@ -823,6 +852,18 @@ function _update_wet_modes!(mode::Vector{Float64}, M_eff::Vector{Float64},
     end
     return changed
 end
+
+"""
+    _condensate_freezing_heat(heat_flux_latent, latent_heat, dt) -> J m-2
+
+Heat that freezing all of a sub-step's condensate would add to the surface cell: `(LS − LV)/LV`
+of the latent heat released at `LV`, for a surface at the melting point (`latent_heat == LV`)
+gaining vapor (`heat_flux_latent > 0`), and zero otherwise. The vapor mass flux is the same at
+`LV` and `LS` there (see [`_surface_fluxes_and_slopes`](@ref)), so this is the jump in the
+surface flux between 273.15 K and just below it.
+"""
+@inline _condensate_freezing_heat(heat_flux_latent::Float64, latent_heat::Float64, dt::Float64) =
+    (latent_heat == LV && heat_flux_latent > 0.0) ? heat_flux_latent * (LS / LV - 1.0) * dt : 0.0
 
 """
     _wet_cell_temperature(mp, H, M, W) -> T [K]
