@@ -312,14 +312,15 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
                 constant_density=true, constant_temperature=true)
             @test length(prof_ice[:dz]) == length(prof_ss[:dz])
 
-            function traj(prof0; maxit=25, depth=20.0)
+            # Thickness-weighted mean density of the top `depth` metres after each cycle.
+            function traj(prof0; maxit=40, depth=20.0)
                 prof = prof0
                 out = Float64[]
                 for _ in 1:maxit
                     prof = gemb_profile(gemb(prof, cf, mp_base; verbose=false))
-                    zc = -GEMB.dz2z(prof[:dz])
-                    idx = zc .<= depth
-                    push!(out, sum(prof[:density][idx]) / count(idx))
+                    dz = collect(prof[:dz])
+                    idx = -GEMB.dz2z(dz) .<= depth
+                    push!(out, sum(collect(prof[:density])[idx] .* dz[idx]) / sum(dz[idx]))
                 end
                 return out
             end
@@ -332,8 +333,8 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
             @test isapprox(t_ss[end], t_ice[end]; atol=20.0)
 
             # The steady-state guess starts no further from it, and converges no
-            # slower. Measured initial gaps (ss vs ice): dry-cold 5 vs 391,
-            # percolation 61 vs 253, ablation 0.6 vs 0.3 — the ablation column *is*
+            # slower. Measured initial gaps (ss vs ice): dry-cold 4 vs 361,
+            # percolation 21 vs 287, ablation 0.5 vs 0.5 — the ablation column *is*
             # the ice block (both are solid ice at `density_ice`), so the two coincide
             # there to within a fraction of a kg m-3 rather than one winning.
             #
@@ -789,8 +790,11 @@ isdefined(@__MODULE__, :CFM_SNOW) || include(joinpath(@__DIR__, "cfm_snow_config
             fill(GEMB.saturation_vapor_pressure_ice(T), n);
             temperature_air_mean=T, wind_speed_mean=4.0, precipitation_mean=A,
             temperature_observation_height=2.0, wind_observation_height=10.0)
+        # A 10 m uniform zone keeps every stage-1 cell thin enough that the comparison tests
+        # the densification law rather than the discretization of coarse cells.
         mp = initialize_parameters(densification_method=:HerronLangway,
-            new_snow_method=:Constant350, column_depth_max=40.0, output_frequency=:daily)
+            new_snow_method=:Constant350, column_depth_max=40.0, column_ztop=10.0,
+            output_frequency=:daily)
         profile = initialize_profile(mp, cf)
         spun = gemb_spinup(profile, cf, mp; simulation_years_maximum=60.0)
         ρ = parent(spun[:density])

@@ -732,7 +732,10 @@ Base.@kwdef struct ModelParameters{S<:AbstractThermalSolver}
     output_viscosity::Bool = false
 
     # --- Grid Geometry ---
-    column_ztop::Float64 = 10.0
+    # Depth of the uniform near-surface zone [m], kept at `column_dztop`; below it cells grow by
+    # `column_zy`. It must hold the seasonal snowpack and the layers the annual thermal wave
+    # crosses fastest; the column cost grows with the number of cells it holds.
+    column_ztop::Float64 = 5.0
     column_dztop::Float64 = 0.05
     column_dzmin::Float64 = 0.025
     column_dzmax::Float64 = 0.075
