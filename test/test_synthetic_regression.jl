@@ -14,8 +14,8 @@
 #   and the radiation inputs but not the liquid-water paths. A change to `test_1` in
 #   GEMB_ClimateForcing.jl moves these values without anything in GEMB.jl changing.
 # - The maritime site of `synthetic_maritime_forcing.jl` (hourly, 4 years, no spin-up):
-#   seasonal snow over ice with 1300 kg m-2 yr-1 of rain, 1946 of melt, 600 of refreeze and
-#   2680 of runoff, under a varying solar zenith angle and cloud optical thickness. It sees the
+#   seasonal snow over ice with 1300 kg m-2 yr-1 of rain, 1943 of melt, 602 of refreeze and
+#   2676 of runoff, under a varying solar zenith angle and cloud optical thickness. It sees the
 #   rain, pore-water, refreeze, runoff and vapor-phase paths and the albedo's zenith and cloud
 #   terms. The forcing is closed-form and lives in this repository.
 # - The thin-snow site of `synthetic_thin_snow_forcing.jl` (hourly, 90 spring days at 72° N, no
@@ -77,9 +77,9 @@ mass_tol(reference) = max(MASS_RTOL * abs(reference), MASS_ATOL_FLOOR)
     # appears here this fails rather than leaving the pins watching the wrong field.
     @test sum(parent(output[:runoff])) == 0.0
 
-    @test mean_albedo ≈ 0.854511 atol = ALBEDO_ATOL
-    @test total_melt ≈ 360.934482 atol = mass_tol(360.934482)
-    @test total_refreeze ≈ 358.806826 atol = mass_tol(358.806826)
+    @test mean_albedo ≈ 0.854512 atol = ALBEDO_ATOL
+    @test total_melt ≈ 359.079903 atol = mass_tol(359.079903)
+    @test total_refreeze ≈ 356.776356 atol = mass_tol(356.776356)
 end
 
 @testset "Synthetic regression: maritime site (rain, refreeze, runoff)" begin
@@ -94,12 +94,12 @@ end
     @test total(:runoff) > 0.5 * total(:precipitation)
     @test total(:refreeze) > 0.15 * total(:precipitation)
 
-    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.840935 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 7784.654999 atol = mass_tol(7784.654999)
+    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.841062 atol = ALBEDO_ATOL
+    @test total(:melt) ≈ 7773.471853 atol = mass_tol(7773.471853)
     @test total(:rain) ≈ 5195.191007 atol = mass_tol(5195.191007)
-    @test total(:refreeze) ≈ 2399.719936 atol = mass_tol(2399.719936)
-    @test total(:runoff) ≈ 10721.897695 atol = mass_tol(10721.897695)
-    @test total(:evaporation_condensation) ≈ 268.007183 atol = mass_tol(268.007183)
+    @test total(:refreeze) ≈ 2406.163144 atol = mass_tol(2406.163144)
+    @test total(:runoff) ≈ 10704.113682 atol = mass_tol(10704.113682)
+    @test total(:evaporation_condensation) ≈ 267.789451 atol = mass_tol(267.789451)
 end
 
 @testset "Synthetic regression: thin snow over dark ice at low sun" begin
