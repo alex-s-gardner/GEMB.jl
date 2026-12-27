@@ -65,7 +65,9 @@ end
 @testset "prescribed: snow slab on a sinusoidal base against the analytic solution" begin
     for (L, n, P, dt, tol) in ((0.5, 50, 86400.0, 300.0, 0.006), (0.3, 30, 5 * 86400.0, 900.0, 0.006))
         A = 5.0; Tm = 263.15; ρ = 300.0
+        # The slab carries no layer age, so the conductivity must not need one.
         mp = GEMB.initialize_parameters(lower_boundary=:prescribed, heat_capacity_method=:constant,
+            thermal_conductivity_method=:Calonne2019Air,
             dt_divisors=GEMB.fast_divisors(Int(dt) * 10000) ./ 10000)
         dzc = L / n
         κ = GEMB.thermal_conductivity(Tm, ρ, mp) / (ρ * mp.heat_capacity_ice)

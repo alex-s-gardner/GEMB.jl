@@ -487,7 +487,7 @@ end
 end
 
 @testset "Wet-snow grain growth factor" begin
-    @test GEMB.initialize_parameters().wet_growth_factor == 30.0
+    @test GEMB.initialize_parameters().wet_growth_factor == 1.0
     @test_throws "wet_growth_factor must be ≥ 0" GEMB.initialize_parameters(; wet_growth_factor = -1.0)
     # Wet snow coarsens faster with a larger factor; dry snow (no liquid) is unaffected.
     r, T, g, ρ, dt = 300.0, 273.15, 0.0, 450.0, 3600.0

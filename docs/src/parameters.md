@@ -21,7 +21,7 @@ rate, so changing one member alone leaves the others outside the regime they wer
 change them together. Choosing another `densification_method` turns destructive metamorphism
 off. The Community Firn Model's configuration is `new_snow_method = :Constant350`,
 `densification_method = :Arthern` and `grain_growth_method = :hybrid`, without destructive
-metamorphism. The calibration is described under Fresh snow on the Physics Notes page. The near-surface firn defaults (`new_snow_wind_factor = 1.75`, `crocus_overburden_factor = 0.7`, the published `:GSFC2020` handoff at 450 kg m⁻³ and no wind packing) are the firn-core calibration of the GEMB v2.0 paper, described under `:Crocus` densification on the same page.
+metamorphism. The calibration is described under Fresh snow on the Physics Notes page. The near-surface firn defaults (`new_snow_wind_factor = 1`, `crocus_overburden_factor = 0.7`, the published `:GSFC2020` handoff at 450 kg m⁻³ and no wind packing), with the conductivity, `wet_growth_factor` and spin-up base defaults below, are the best-performing configuration of the GEMB v2.0 paper, described under `:Crocus` densification on the same page.
 
 ## Method options
 
@@ -31,9 +31,9 @@ metamorphism. The calibration is described under Fresh snow on the Physics Notes
 | `crocus_handoff_law` | `:Arthern`, **`:GSFC2020`** | The accumulation-driven law `:Crocus` hands firn to |
 | `crocus_handoff_rule` | **`:density`**, `:rate_match` | `:density` switches every cell at or above `crocus_handoff_density`; `:rate_match` gives such a cell the faster of the two laws, so the switch falls where their rates cross. Both handoff settings are rejected with any other `densification_method` unless left at their defaults |
 | `densification_accumulation` | **`:accumulation`**, `:precipitation` | Whether compaction is driven by mean snowfall or by mean total precipitation |
-| `thermal_conductivity_method` | **`:Calonne2019Air`**, `:Calonne2019`, `:Calonne`, `:Sturm`, `:Marchenko2019`, `:SturmCalonne2019`, `:SturmCalonne2019Age` | RetMIP §5.1 recommends Calonne et al. (2019) by name; the CFM and IMAU-FDM both ship it. `:Calonne2019Air` is eq. 5 as published, with the air-conductivity ratio on the snow branch, as IMAU-FDM carries it; `:Calonne2019` omits that ratio, as the CFM does |
-| `conductivity_firn_age` | **365** d | Age at which `:SturmCalonne2019Age` switches a cell from the Sturm (1997) seasonal-snow fit to Calonne (2019), over ±30 d; snow that has survived a melt season is firn |
-| `conductivity_firn_method` | **`:Calonne2019`**, `:Marchenko2019` | Firn branch of `:SturmCalonne2019Age`: conduction through imaged microstructure (Calonne et al., 2019) or the effective conductivity inferred from firn temperatures (Marchenko et al., 2019) |
+| `thermal_conductivity_method` | **`:SturmCalonne2019Age`**, `:Calonne2019Air`, `:Calonne2019`, `:Calonne`, `:Sturm`, `:Marchenko2019`, `:SturmCalonne2019` | The default is Sturm et al. (1997) for snow under `conductivity_firn_age` and `conductivity_firn_method` for older snow and firn, the best performing on the GEMB v2.0 weather-station temperature profiles. RetMIP §5.1 recommends Calonne et al. (2019) by name; the CFM and IMAU-FDM both ship it. `:Calonne2019Air` is eq. 5 as published, with the air-conductivity ratio on the snow branch, as IMAU-FDM carries it; `:Calonne2019` omits that ratio, as the CFM does |
+| `conductivity_firn_age` | **180** d | Age at which `:SturmCalonne2019Age` switches a cell from the Sturm (1997) seasonal-snow fit to the firn branch, over ±30 d |
+| `conductivity_firn_method` | **`:Marchenko2019`**, `:Calonne2019` | Firn branch of `:SturmCalonne2019Age`: conduction through imaged microstructure (Calonne et al., 2019) or the effective conductivity inferred from firn temperatures (Marchenko et al., 2019) |
 | `redeposition_ice_depth` | **0** m | `:Keenan2021` redeposition is skipped where a cell at or above `impermeable_density` starts within this depth of the surface (snow on ice); 0 applies it everywhere |
 | `ventilation_factor` | **0** | Scale of the wind-pumping conductivity of dry firn (Colbeck, 1989; `ventilation_conductivity!`); 0 switches it off |
 | `ventilation_wavelength` | **5** m | Wavelength of the surface relief that drives wind pumping; the vertical flux decays as exp(−2πz/λ) in deep firn and falls to zero at the first wet or impermeable cell |
@@ -80,6 +80,8 @@ metamorphism. The calibration is described under Fresh snow on the Physics Notes
 | `column_dztop` | **0.05** | m | Cell thickness in that zone |
 | `column_dzmin` / `column_dzmax` | **0.025** / **0.075** | m | Merge/split bands enforcing the fixed cell count |
 | `column_depth_max` | **250.0** | m | *Ceiling* on the constructed column depth, not the depth itself |
+| `column_depth_min` | **50.0** | m | Floor on the climate-derived column depth; keeps an ice column's base below the annual thermal wave |
+| `spinup_base_temperature` | **`:zero_flux`**, `:fixed` | – | Spin-up lower boundary: the temperature at which no net heat crosses the base, or the first guess's |
 | `column_zy` | **1.10** | – | Geometric growth ratio below `column_ztop` |
 | `destructive_metamorphism` | **`true` under `:Crocus`/`:CrocusPure`, else `false`** | – | Add Anderson (1976) destructive-metamorphism settling (van Kampenhout et al., 2017, eq. 5; Schneider et al., 2022, eq. 3) to the `:Crocus`/`:CrocusPure` strain rate. Rejected with any other `densification_method` |
 | `destructive_metamorphism_density` | **100.0** | kg m⁻³ | `ρ_dm`, above which destructive metamorphism tapers by `exp(−0.046·(ρ − ρ_dm))`. Bounded to [50, 450]. 100 is the CLM4 value; CLM5 uses 175 |

@@ -358,8 +358,10 @@ end
     MAGT = 276.25
     cf = synthetic_seasonal_forcing(years=1, temperature_mean=272.95, amplitude=9.0,
         precipitation_annual=900.0, emissivity_clear=0.85)
+    # The idealized model reads the snow conductivity per cell without its age, so the run uses an
+    # age-free conductivity.
     mp = GEMB.initialize_parameters(; lower_boundary=:ground, ground_temperature_deep=MAGT,
-        CFM_SNOW...)
+        thermal_conductivity_method=:Calonne2019Air, CFM_SNOW...)
     sp = gemb_spinup_ground(initialize_profile(mp, cf), cf, mp; simulation_years_maximum=30)
     @test GEMB.DD.metadata(sp).spinup_converged
     o = gemb(sp, cf, mp)
