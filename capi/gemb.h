@@ -31,9 +31,9 @@ extern "C" {
 
 /* --- Array sizes. ------------------------------------------------------------------------- */
 
-#define GEMB_N_OPTIONS  17
-#define GEMB_N_NUMERIC  36
-#define GEMB_N_FLAGS     5
+#define GEMB_N_OPTIONS  18
+#define GEMB_N_NUMERIC  39
+#define GEMB_N_FLAGS     7
 #define GEMB_N_FORCING  25
 #define GEMB_N_FLUX     21
 
@@ -56,6 +56,7 @@ extern "C" {
 #define GEMB_OPT_BLOWING_SNOW_METHOD         14
 #define GEMB_OPT_CROCUS_HANDOFF_LAW          15  /* consulted only by GEMB_DENSIFICATION_CROCUS */
 #define GEMB_OPT_CROCUS_HANDOFF_RULE         16  /* consulted only by GEMB_DENSIFICATION_CROCUS */
+#define GEMB_OPT_CONDUCTIVITY_FIRN_METHOD    17  /* consulted only by GEMB_CONDUCTIVITY_STURMCALONNE2019AGE */
 
 /* densification_method */
 #define GEMB_DENSIFICATION_HERRON_LANGWAY  1
@@ -110,6 +111,10 @@ extern "C" {
 #define GEMB_CONDUCTIVITY_CALONNE2019    3
 #define GEMB_CONDUCTIVITY_CALONNE2019AIR 4
 #define GEMB_CONDUCTIVITY_MARCHENKO2019  5
+#define GEMB_CONDUCTIVITY_STURMCALONNE2019     6
+/* Reads the layer age passed to gemb_step: Sturm (1997) below numeric[GEMB_NUM_CONDUCTIVITY_FIRN_AGE]
+ * days, options[GEMB_OPT_CONDUCTIVITY_FIRN_METHOD] above. */
+#define GEMB_CONDUCTIVITY_STURMCALONNE2019AGE  7
 
 /* heat_capacity_method */
 #define GEMB_HEAT_CAPACITY_CONSTANT        1
@@ -158,6 +163,10 @@ extern "C" {
 #define GEMB_CROCUS_HANDOFF_RULE_DENSITY     1
 #define GEMB_CROCUS_HANDOFF_RULE_RATE_MATCH  2
 
+/* conductivity_firn_method */
+#define GEMB_CONDUCTIVITY_FIRN_CALONNE2019    1
+#define GEMB_CONDUCTIVITY_FIRN_MARCHENKO2019  2
+
 /* --- numeric[] indices. --------------------------------------------------------------- */
 
 #define GEMB_NUM_DENSITY_ICE                        0
@@ -201,6 +210,11 @@ extern "C" {
  * number in the convention of Crocus (Lafaysse et al., 2026, eq. F16). Pass INFINITY for no limit. */
 #define GEMB_NUM_TURBULENT_WIND_SPEED_MIN         34
 #define GEMB_NUM_STABLE_RICHARDSON_MAX            35
+/* Age [d] at which GEMB_CONDUCTIVITY_STURMCALONNE2019AGE switches a cell to the firn branch. */
+#define GEMB_NUM_CONDUCTIVITY_FIRN_AGE            36
+/* Wind pumping of dry firn (Colbeck, 1989); a factor of 0 switches it off. Wavelength in m. */
+#define GEMB_NUM_VENTILATION_FACTOR               37
+#define GEMB_NUM_VENTILATION_WAVELENGTH           38
 
 /* --- flags[] indices. Nonzero is true. ----------------------------------------------- */
 
@@ -213,6 +227,10 @@ extern "C" {
 /* Scales the GEMB_BLOWING_SNOW_KEENAN2021 eroded mass by the Walter et al. (2024) temperature
  * dependence of wind densification. gemb_defaults sets it. */
 #define GEMB_FLAG_REDEPOSITION_TEMPERATURE_TAPER   4
+/* Refreezing of meltwater ponded on an impermeable layer as superimposed ice. */
+#define GEMB_FLAG_SUPERIMPOSED_ICE                 5
+/* Shortwave penetration into bare ice. gemb_defaults sets it. */
+#define GEMB_FLAG_SHORTWAVE_SURFACE_ON_ICE         6
 
 /* --- forcing[] indices. --------------------------------------------------------------- */
 
