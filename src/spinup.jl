@@ -199,9 +199,16 @@ ceiling without a convergence test.
   year], converted to `convergence_drift_fac` [m per cycle] with the cycle length of `cf`. The
   default, `missing`, is [`spinup_drift_fac_per_year`](@ref) of `cf` when no other criterion is
   given and none otherwise; `nothing` is none. Cannot be combined with `convergence_drift_fac`.
+- `base_temperature`: `:fixed` holds the base at the temperature of `profile`; `:zero_flux` (the
+  default, `mp.spinup_base_temperature`) moves the column below the active layer each cycle toward
+  the temperature at which no net heat crosses the base (see [`_zero_flux_base_update!`](@ref)),
+  and adds a criterion: the least-squares trend of the base temperature over the last
+  `drift_window` cycles must be under `base_temperature_tolerance`.
+- `base_temperature_tolerance`: that trend [K per cycle] (default
+  $SPINUP_BASE_TEMPERATURE_TOLERANCE). Must be positive.
 - `drift_window`: trailing cycles the drift slope is fitted over (default
-  $SPINUP_DRIFT_WINDOW). Must be ≥ 2. Shared by both drift criteria. The lower bound of the
-  window when `drift_window_closeoff_fraction` is set.
+  $SPINUP_DRIFT_WINDOW). Must be ≥ 2. Shared by both drift criteria and the base trend. The
+  lower bound of the window when `drift_window_closeoff_fraction` is set.
 - `drift_window_closeoff_fraction`: scale the drift window to the column's firn residence time
   (default `nothing`: the window is `drift_window`). When set, the window is
 
@@ -331,9 +338,12 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
     # handful of scalar sums.
     smb_rate = NaN
     # Under `base_temperature = :zero_flux`: each cycle's base temperature and the cycle-mean temperature
-    # just below the active layer it produced [K], and the magnitude of their difference.
+    # just below the active layer it produced [K], the magnitude of their difference, and the base
+    # temperature each cycle leaves [K].
     base_history = Tuple{Float64,Float64}[]
     base_steps = Float64[]
+    base_values = Float64[]
+    base_drift = NaN
 
     for cycle in 1:max_iterations
         cycles_run = cycle
@@ -342,6 +352,8 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
         smb_rate = _cycle_smb_rate(out, cf, mp)
         if adapting
             push!(base_steps, _zero_flux_base_update!(current_profile, out, base_history, mp))
+            push!(base_values, parent(current_profile[:temperature])[end])
+            length(base_values) >= window && (base_drift = abs(_least_squares_slope(base_values, window)))
         end
 
         checking || adapting || continue
@@ -358,8 +370,7 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
         # Conjunctive across every requested criterion. Each reports `nothing` while it lacks
         # the cycles to judge, which is distinct from reporting "not converged": an unmet
         # criterion must not be able to pass by abstention, so a `nothing` blocks convergence.
-        base_ok = !adapting || (length(base_steps) >= window &&
-                                all(<(base_temperature_tolerance), @view base_steps[end-window+1:end]))
+        base_ok = !adapting || base_drift < base_temperature_tolerance
         if _is_satisfied(rho_track) && _is_satisfied(fac_track) && base_ok
             verbose && @info "gemb_spinup converged at cycle $cycle " *
                              "(Δρ = $(round(rho_track.final_delta, digits=4)) kg/m³, " *
@@ -400,7 +411,7 @@ function gemb_spinup(profile::DimStack, cf::ClimateForcing, mp::ModelParameters;
         drift_window=window,
         drift_window_closeoff_fraction=drift_window_closeoff_fraction,
         smb_rate=smb_rate, base_temperature=base_temperature,
-        final_base_step=isempty(base_steps) ? NaN : base_steps[end])
+        final_base_step=isempty(base_steps) ? NaN : base_steps[end], final_base_drift=base_drift)
 end
 
 """
@@ -577,7 +588,8 @@ function _attach_spinup_provenance(profile::DimStack, cf::ClimateForcing;
         simulation_years_maximum=NaN, years_per_cycle=NaN,
         final_delta_fac=NaN, final_drift_fac=NaN,
         convergence_delta_fac=nothing, convergence_drift_fac=nothing,
-        convergence_drift_fac_per_year=nothing, base_temperature=:fixed, final_base_step=NaN)
+        convergence_drift_fac_per_year=nothing, base_temperature=:fixed, final_base_step=NaN,
+        final_base_drift=NaN)
     cf_meta = DD.metadata(cf)
     _cf(key) = haskey(cf_meta, key) ? cf_meta[key] : nothing
     prov = (
@@ -607,10 +619,12 @@ function _attach_spinup_provenance(profile::DimStack, cf::ClimateForcing;
         # Read by `plot_output`'s detrended height axis; `NaN` when undeterminable.
         spinup_smb_rate = smb_rate,
         # `:fixed` holds the base at its initial temperature. `:zero_flux` sets the column below the
-        # active layer each cycle toward the state with no net heat across the base, and
-        # `spinup_final_base_step` [K] is the last cycle's residual from that state.
+        # active layer each cycle toward the state with no net heat across the base;
+        # `spinup_final_base_step` [K] is the last cycle's residual from that state and
+        # `spinup_final_base_drift` [K per cycle] the trend of the base over the drift window.
         spinup_base_temperature = base_temperature,
         spinup_final_base_step = final_base_step,
+        spinup_final_base_drift = final_base_drift,
         climatology_window_start = _cf(:climatology_window_start),
         climatology_window_stop = _cf(:climatology_window_stop),
         climatology_n_years = _cf(:climatology_n_years),
