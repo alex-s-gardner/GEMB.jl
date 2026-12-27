@@ -546,9 +546,12 @@ const SPINUP_DRIFT_FAC_PER_YEAR = 0.01
 const SPINUP_DRIFT_FAC_PER_YEAR_MIN = 1.0e-4
 const SPINUP_DRIFT_FAC_BURIAL_FRACTION = 0.02
 const SPINUP_SIMULATION_YEARS_MAXIMUM = 5000
-# Largest residual [K] between the base temperature and the cycle-mean temperature at the bottom of the active
-# layer that a `base_temperature = :zero_flux` spinup may still carry in each of its last `drift_window` cycles.
-const SPINUP_BASE_TEMPERATURE_TOLERANCE = 0.05
+# Largest trend [K per cycle] of the base temperature over the last `drift_window` cycles at which a
+# `base_temperature = :zero_flux` spinup counts its base as settled. A trend, not a bound on each cycle's step: at a
+# melt site the bottom of the active layer moves with each cycle's percolation depth, so the base keeps stepping by
+# about 0.1 K around a settled level (KAN_U: 2.6–4.0 m of percolation, base sd 0.13 K) and a per-step bound is never
+# met.
+const SPINUP_BASE_TEMPERATURE_TOLERANCE = 0.005
 # Depth [m] below the deepest percolation of a cycle at which a `base_temperature = :zero_flux` spinup takes the
 # active layer to end.
 const SPINUP_BASE_ACTIVE_MARGIN = 1.0

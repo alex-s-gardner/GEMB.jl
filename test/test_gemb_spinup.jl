@@ -885,7 +885,7 @@ end
         m = GEMB.DD.metadata(s)
         @test m.spinup_converged
         @test m.spinup_base_temperature === :zero_flux
-        @test m.spinup_final_base_step < GEMB.SPINUP_BASE_TEMPERATURE_TOLERANCE
+        @test m.spinup_final_base_drift < GEMB.SPINUP_BASE_TEMPERATURE_TOLERANCE
         T = parent(s[:temperature])
         push!(finals, T[end])
         @test T[end] <= GEMB.CtoK
@@ -897,6 +897,14 @@ end
         @test abs(sum(parent(o[:heat_flux_basal])) / length(parent(o[:heat_flux_basal]))) < 0.02
     end
     @test abs(finals[1] - finals[2]) < 0.1
+    # The base criterion is a trend: a base that steps by tenths of a kelvin each cycle around a settled level (from
+    # a KAN_U spinup, cycles 115–124, where the bottom of the active layer moves with each cycle's percolation depth)
+    # passes, though its steps reach 0.38 K; a base still drifting by 0.02 K per cycle does not.
+    settled = [262.3086, 262.4856, 262.7624, 262.6227, 262.2383, 262.2375, 262.2383, 262.2508, 262.5279, 262.7004]
+    @test maximum(abs, diff(settled)) > 0.3
+    @test abs(GEMB._least_squares_slope(settled, 10)) < GEMB.SPINUP_BASE_TEMPERATURE_TOLERANCE
+    drifting = settled .+ 0.02 .* (0:9)
+    @test abs(GEMB._least_squares_slope(drifting, 10)) > GEMB.SPINUP_BASE_TEMPERATURE_TOLERANCE
     # Meltwater reaching the bottom of the column: the base takes the cycle-mean temperature of the bottom cell.
     o = gemb(p0, cf, initialize_parameters(; output_frequency = :monthly))
     parent(o[:percolation_depth]) .= sum(parent(p0[:dz]))
