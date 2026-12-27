@@ -223,6 +223,31 @@ function _check_melt_finite(dz::Vector{Float64}, water::Vector{Float64})
 end
 
 """
+    _superimpose!(mp, M, density, temperature, i, water_available, cold_content) -> frozen [kg m-2]
+
+Refreeze up to `water_available` [kg m-2] of water held up by the impermeable cell `i` onto that
+cell, as superimposed ice, until its remaining cold content `cold_content` [kg m-2 of water] is
+spent. Returns the mass frozen.
+
+The water first fills the cell's pore space and then adds ice at `mp.density_ice`, so the cell's
+mass rises by the frozen mass, its density rises toward ice, and its thickness, rebuilt from
+`M ./ density` at the end of [`calculate_melt`](@ref), grows by the ice added beyond its pores.
+Its temperature takes the latent heat by [`refreeze_temperature`](@ref), which conserves the
+column's enthalpy. The cell's cold content is restored between steps by conduction from the colder
+ice below, so the rate of superimposed-ice growth is set by the heat the ice can conduct away.
+"""
+@inline function _superimpose!(mp::ModelParameters, M::Vector{Float64}, density::Vector{Float64},
+    temperature::Vector{Float64}, i::Int, water_available::Float64, cold_content::Float64)
+    f = min(max(water_available, 0.0), max(cold_content, 0.0))
+    (f <= WATER_TOLERANCE || M[i] <= WATER_TOLERANCE) && return 0.0
+    dz_i = M[i] / density[i]
+    M[i] += f
+    density[i] = M[i] / max(dz_i, M[i] / mp.density_ice)
+    temperature[i] = refreeze_temperature(mp, temperature[i], M[i], f)
+    return f
+end
+
+"""
     calculate_melt(temperature, dz, density, water, grain_radius, grain_dendricity, grain_sphericity, age, impurity_effective, impurity_effective_retained, mp::ModelParameters, verbose::Bool)
 
 Compute meltwater generation, percolation, refreezing, and runoff using a tipping bucket approach.
@@ -604,6 +629,11 @@ function calculate_melt(temperature::Vector{Float64}, dz::Vector{Float64},
                 water_irr = (mp.density_ice - density[i]) * irreducible_saturation(mp, density[i]) * dz_0
                 water_delta[i] = max(min(melt_input, water_irr - water[i]), -water[i])
                 runoff[i] = max(0.0, melt_input - water_delta[i])
+                if mp.superimposed_ice
+                    f_si = _superimpose!(mp, M, density, temperature, i, runoff[i], freeze_max[i])
+                    runoff[i] -= f_si
+                    freeze[i] += f_si
+                end
 
             # check if no energy to refreeze meltwater
             elseif abs(freeze_max[i]) < D_TOLERANCE
@@ -656,6 +686,12 @@ function calculate_melt(temperature::Vector{Float64}, dz::Vector{Float64},
                        (density[i] >= mp.density_ice - D_TOLERANCE)
                         runoff[i] = flux_dn[i+1]
                         flux_dn[i+1] = 0.0
+                        if mp.superimposed_ice
+                            f_si = _superimpose!(mp, M, density, temperature, i, runoff[i],
+                                freeze_max[i] - freeze1 - freeze2)
+                            runoff[i] -= f_si
+                            freeze[i] += f_si
+                        end
                     end
                 end
             end

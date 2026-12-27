@@ -298,7 +298,7 @@ function _derive_column_depth(mp::ModelParameters, cs::ClimateSummary,
     d_thermal = thermal_damping_depth(cs.temperature_air_mean, mp.density_ice, mp)
 
     depth = max(margin * ss.ice_depth, thermal_depths * d_thermal)
-    return Float64(clamp(depth, mp.column_ztop, ceiling))
+    return Float64(clamp(max(depth, mp.column_depth_min), mp.column_ztop, ceiling))
 end
 
 """

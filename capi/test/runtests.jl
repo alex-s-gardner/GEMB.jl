@@ -111,8 +111,10 @@ end
         # `initialize_age` select output cadence and profile initialization, which a single step
         # does not consult; `thermal_solver` is a type parameter, not a code. `lower_boundary`
         # selects `gemb_core_ground`, a different step over a different column layout; the C API
-        # steps `gemb_core`, the `:ice` column, only.
-        out_of_scope = (:output_frequency, :initialize_age, :thermal_solver, :lower_boundary)
+        # steps `gemb_core`, the `:ice` column, only. `spinup_base_temperature` is read by
+        # `gemb_spinup` alone.
+        out_of_scope = (:output_frequency, :initialize_age, :thermal_solver, :lower_boundary,
+            :spinup_base_temperature)
         declared = (GEMBCApi.OPTION_FIELDS..., GEMBCApi.FLAG_FIELDS...)
         for field in fieldnames(GEMB.ModelParameters)
             fieldtype(GEMB.ModelParameters, field) in (Symbol, Bool) || continue

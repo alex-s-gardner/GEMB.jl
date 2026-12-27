@@ -17,6 +17,14 @@ For snow/firn (density < density_ice), by `mp.thermal_conductivity_method`:
   the 270.15 K reference temperature
 - `:Marchenko2019` — Marchenko et al. (2019) eq. 30, a linear firn fit floored by
   `:Calonne`; see [`_thermal_conductivity_marchenko2019`](@ref)
+- `:SturmCalonne2019` — the Sturm et al. (1997) seasonal-snow fit for snow and the
+  `:Calonne2019` firn branch for firn, joined by the Calonne et al. (2019) logistic weight;
+  see [`_thermal_conductivity_sturm_calonne2019`](@ref)
+- `:SturmCalonne2019Age` — `:SturmCalonne2019` for snow younger than `mp.conductivity_firn_age`
+  and, for older snow and firn, `mp.conductivity_firn_method` (`:Calonne2019` or `:Marchenko2019`),
+  by the layer age; see
+  [`_thermal_conductivity_by_age`](@ref). The vector methods need `age`; the scalar method has
+  no age and returns the `:Calonne2019` value
 
 For ice (density >= density_ice):
 - K = 9.828 * exp(-5.7e-3 * T)
@@ -51,20 +59,34 @@ Returns vector of thermal conductivities [W m-1 K-1].
 - Vandecrux, B., et al. (2020). The firn meltwater Retention Model Intercomparison Project
   (RetMIP). *The Cryosphere* 14, 3785-3810. Sects. 5.1 and 7.
 """
-thermal_conductivity(temperature::AbstractVector, density::AbstractVector, mp::ModelParameters) =
-    thermal_conductivity!(Vector{Float64}(undef, length(density)), temperature, density, mp)
+thermal_conductivity(temperature::AbstractVector, density::AbstractVector, mp::ModelParameters;
+                     age::Union{Nothing,AbstractVector}=nothing) =
+    thermal_conductivity!(Vector{Float64}(undef, length(density)), temperature, density, mp; age)
 
 """
-    thermal_conductivity!(K, temperature, density, mp::ModelParameters) -> K
+    thermal_conductivity!(K, temperature, density, mp::ModelParameters; age=nothing) -> K
 
 Write the per-cell conductivity of [`thermal_conductivity`](@ref) into `K`, which must be indexable over
 `eachindex(density)` and may be longer than the column — the surplus tail is left untouched, and no
 caller sizes anything from `K`. Every entry the loop reaches is written, so `K` may arrive holding a
-previous timestep's values.
+previous timestep's values. `age` [d], the per-cell age of the column state, is required by
+`:SturmCalonne2019Age` and ignored by every other method.
 """
 function thermal_conductivity!(K::AbstractVector, temperature::AbstractVector,
-                               density::AbstractVector, mp::ModelParameters)
+                               density::AbstractVector, mp::ModelParameters;
+                               age::Union{Nothing,AbstractVector}=nothing)
     method = _conductivity_code(mp.thermal_conductivity_method)
+    if method == _K_STURMCALONNE2019AGE
+        age === nothing && throw(ArgumentError(
+            "thermal_conductivity_method = :SturmCalonne2019Age needs the layer age"))
+        a = mp.conductivity_firn_age
+        marchenko = mp.conductivity_firn_method === :Marchenko2019
+        @inbounds for i in eachindex(density)
+            K[i] = _thermal_conductivity_by_age(temperature[i], density[i], age[i], a, marchenko,
+                mp.density_ice)
+        end
+        return K
+    end
     @inbounds for i in eachindex(density)
         K[i] = _thermal_conductivity_scalar(temperature[i], density[i], mp.density_ice, method)
     end
@@ -82,8 +104,11 @@ The vector method above loops over this one, so the branch and the calibrated
 coefficients have a single definition.
 """
 function thermal_conductivity(temperature::Real, density::Real, mp::ModelParameters)
+    method = _conductivity_code(mp.thermal_conductivity_method)
+    # A single parcel carries no age; under `:SturmCalonne2019Age` it is taken as firn.
+    method == _K_STURMCALONNE2019AGE && (method = _K_CALONNE2019)
     return _thermal_conductivity_scalar(Float64(temperature), Float64(density),
-        mp.density_ice, _conductivity_code(mp.thermal_conductivity_method))
+        mp.density_ice, method)
 end
 
 # The method is resolved to a small integer once, outside the vector method's loop, rather
@@ -93,6 +118,8 @@ const _K_CALONNE = 2
 const _K_CALONNE2019 = 3
 const _K_MARCHENKO2019 = 4
 const _K_CALONNE2019AIR = 5
+const _K_STURMCALONNE2019 = 6
+const _K_STURMCALONNE2019AGE = 7
 
 @inline function _conductivity_code(method::Symbol)
     method === :Sturm && return _K_STURM
@@ -100,6 +127,8 @@ const _K_CALONNE2019AIR = 5
     method === :Calonne2019 && return _K_CALONNE2019
     method === :Marchenko2019 && return _K_MARCHENKO2019
     method === :Calonne2019Air && return _K_CALONNE2019AIR
+    method === :SturmCalonne2019 && return _K_STURMCALONNE2019
+    method === :SturmCalonne2019Age && return _K_STURMCALONNE2019AGE
     error("unknown thermal_conductivity_method: $(method)")
 end
 
@@ -202,6 +231,73 @@ Cross-checked against the Community Firn Model's `Calonne2019` conductivity in
 end
 
 """
+    _thermal_conductivity_sturm_calonne2019(T, ρ) -> K [W m-1 K-1]
+
+The `:Calonne2019` blend with its snow branch replaced by the Sturm et al. (1997) fit:
+
+    θ      = 1/(1 + exp(-2a(ρ - ρ_t))),      a = 0.02, ρ_t = 450 kg m-3
+    k_snow = 0.023 + 0.234e-3ρ               ρ ≤ 156 kg m-3
+             0.138 - 1.01e-3ρ + 3.233e-6ρ^2  ρ > 156 kg m-3   (Sturm et al., 1997)
+    k_firn = 2.107 + 0.003618(ρ - 917)
+    K      = (K_ice(T)/k_i)·((1-θ)·k_snow + θ·k_firn)
+
+Sturm et al. (1997) is a regression on needle-probe measurements of seasonal snow. The two
+branches and the 156 kg m-3 split are those of the Community Land Model, which uses this fit for
+snow on glacier land units (`snow_thermal_cond_glc_method = 'Sturm1997'`, the CLM6 default;
+`SoilTemperatureMod.F90`). `:Sturm` uses the quadratic branch at every density. Calonne et al. (2019) computed firn and porous ice
+from 3-D images up to 917 kg m-3, where their snow branch is the Calonne et al. (2011) fit.
+Above ρ_t the firn branch dominates, so firn and ice are as in `:Calonne2019`; below it the
+Sturm branch dominates. Sturm gives a lower conductivity than the Calonne (2011) snow fit from
+about 160 to 700 kg m-3 (0.25 against 0.37 W m-1 K-1 at ρ = 400) and a higher one below it
+(0.046 against 0.037 at ρ = 100). The same
+`K_ice(T)/k_i` scaling as `:Calonne2019` is applied to the whole blend, so the form is
+continuous into ice and equals `K_ice(T)` at ρ = 917.
+"""
+@inline function _thermal_conductivity_sturm_calonne2019(T::Real, ρ::Real)
+    a = 0.02
+    ρ_transition = 450.0
+    k_i = 2.107
+    θ = 1.0 / (1.0 + exp(-2.0 * a * (ρ - ρ_transition)))
+    k_snow = ρ <= 156.0 ? 0.023 + 0.234e-3 * ρ : 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2
+    k_firn = 2.107 + 0.003618 * (ρ - 917.0)
+    return (_thermal_conductivity_ice(T) / k_i) * ((1.0 - θ) * k_snow + θ * k_firn)
+end
+
+"""
+    _thermal_conductivity_by_age(T, ρ, age, age_firn) -> K [W m-1 K-1]
+
+`:SturmCalonne2019Age`: the conductivity of a cell chosen by its age [d] rather than its density
+alone,
+
+    w = clamp((age - age_firn + Δ)/(2Δ), 0, 1),   Δ = 30 d
+    K = (1 - w)·K_SturmCalonne2019(T, ρ) + w·K_firn(T, ρ)
+
+with `K_firn` the `:Calonne2019` form, or `:Marchenko2019` when `marchenko` is set
+(`mp.conductivity_firn_method`). Marchenko et al. (2019) is an effective conductivity inferred from
+firn temperature profiles, so it includes heat carried by processes other than conduction through
+the ice matrix; Calonne et al. (2019) is conduction through imaged microstructure only.
+
+Sturm et al. (1997) is a fit to needle-probe measurements of seasonal snow, the snow of one
+winter; Calonne et al. (2019) computed the conductivity of polar snow, firn and porous ice from
+3-D images. Snow younger than `age_firn` (one year by default) is seasonal snow, on ice or on
+firn, and takes the Sturm form; snow that has survived a melt season is firn and takes the
+Calonne form, at any density. The two forms differ only below about 700 kg m-3, where Sturm is
+lower (0.25 against 0.36 W m-1 K-1 at ρ = 400). The weight ramps linearly over `age_firn ± Δ`, so a
+cell's conductivity changes continuously as it ages.
+"""
+@inline function _thermal_conductivity_by_age(T_in::Real, ρ::Real, age::Real, age_firn::Real,
+    marchenko::Bool=false, density_ice::Float64=917.0)
+    T = min(Float64(T_in), CtoK)
+    Δ = 30.0
+    w = clamp((Float64(age) - age_firn + Δ) / (2Δ), 0.0, 1.0)
+    w == 0.0 && return _thermal_conductivity_sturm_calonne2019(T, ρ)
+    k_firn = marchenko ? _thermal_conductivity_scalar(T, ρ, density_ice, _K_MARCHENKO2019) :
+             _thermal_conductivity_calonne2019(T, ρ; air_factor=false)
+    w == 1.0 && return k_firn
+    return (1.0 - w) * _thermal_conductivity_sturm_calonne2019(T, ρ) + w * k_firn
+end
+
+"""
     _thermal_conductivity_marchenko2019(ρ) -> K [W m-1 K-1]
 
 Marchenko et al. (2019) eq. 30, `K = 0.301e-2ρ - 0.724`, calibrated by fitting modelled to
@@ -226,10 +322,11 @@ end
     # Held at the melting-point value above `CtoK`, where the Yen (1981) and Reid (1966) fits do
     # not apply.
     T = min(Float64(T_in), CtoK)
-    # Both 2019 forms are continuous into ice by construction, so neither is short-circuited
-    # to the ice branch below.
+    # The three 2019-based forms are continuous into ice by construction, so none is
+    # short-circuited to the ice branch below.
     method == _K_CALONNE2019 && return _thermal_conductivity_calonne2019(T, ρ; air_factor=false)
     method == _K_CALONNE2019AIR && return _thermal_conductivity_calonne2019(T, ρ; air_factor=true)
+    method == _K_STURMCALONNE2019 && return _thermal_conductivity_sturm_calonne2019(T, ρ)
 
     if ρ < density_ice - D_TOLERANCE
         method == _K_STURM && return 0.138 - 1.01e-3 * ρ + 3.233e-6 * ρ^2
@@ -237,4 +334,79 @@ end
         return _thermal_conductivity_marchenko2019(ρ)
     end
     return _thermal_conductivity_ice(T)
+end
+
+"""
+    ventilation_conductivity!(K, dz, density, water, grain_radius, U10, density_air, mp) -> K
+
+Add the wind-pumping (ventilation) enhancement of `mp.ventilation_factor` to the conductivity `K` of
+the dry cells nearest the surface, in place:
+
+    K_v(z) = ρ_a c_a · w(z) · λ/2π,
+    w(z)   = (2π k(ρ, r) / (λ μ)) · α ρ_a U₁₀² · sinh(2π(D − z)/λ) / cosh(2πD/λ)
+
+Wind over surface relief of wavelength λ (`mp.ventilation_wavelength`) and height H sets a pressure
+perturbation of amplitude `P = α ρ_a U₁₀²` on the surface, which drives a cyclic Darcy flow of air
+through the firn (Colbeck, 1989, eqs. 13-17). Averaged along the surface the flow carries no net
+air; its vertical component exchanges air between depths over the cell size of the flow, λ/2π, so in
+a column model it acts as an additional conductivity. `w` is the amplitude of that vertical Darcy
+flux. `α = mp.ventilation_factor` carries the relief aspect ratio: Colbeck's eqs. 17-18 give
+`P ≈ 2.9 ρ_a U² H/λ`, so `α ≈ 2.9 H/λ`, which is 0.07 for large drifts (H/λ = 0.025) and 0.44 for
+small ripples (H/λ = 0.15). 0 (the default) switches the term off. `k` is the permeability of
+Calonne et al. (2012), `3.0·r²·exp(-0.013ρ)` with `r` the grain radius [mm → m], which falls steeply
+with density; `μ` the dynamic viscosity of air.
+
+`D` is the depth of the top of the first cell that holds liquid water or is at or above
+`mp.impermeable_density`, the impermeable base of the flow. The pressure solution of Laplace's
+equation with no flow across that base is `P cosh(2π(D − z)/λ)/cosh(2πD/λ)`, so the vertical flux
+falls to zero at the base: snow lying on ice or on a refrozen layer carries no ventilated heat into
+it. Where no such cell exists `D` is infinite and the profile is Colbeck's `e^{-2πz/λ}`. Cells at and
+below `D` are not ventilated. The ratio is evaluated as `(e^{-az} − e^{-a(2D−z)})/(1 + e^{-2aD})`,
+`a = 2π/λ`, which does not overflow. The local permeability of each cell scales the profile of a
+uniform medium.
+
+The flux is capped at the Darcy limit, a pore Reynolds number `ρ_a w (2r)/μ` of 1 (Bear, 1972): coarse
+snow under strong wind would otherwise give an unbounded conductivity. Only cells within 3λ/2π of
+the surface (where the flux is below e⁻³ of its surface value) are visited.
+
+References: Colbeck, S. C. (1989), Air movement in snow due to windpumping, *J. Glaciol.* 35,
+209-213; Albert, M. R. and McGilvary, W. R. (1992), Thermal effects due to air flow and vapor
+transport in dry snow, *J. Glaciol.* 38, 273-281; Calonne, N. et al. (2012), 3-D image-based
+numerical computations of snow permeability, *The Cryosphere* 6, 939-951; Bear, J. (1972),
+*Dynamics of Fluids in Porous Media*, Elsevier.
+"""
+function ventilation_conductivity!(K::AbstractVector, dz::AbstractVector, density::AbstractVector,
+    water::AbstractVector, grain_radius::AbstractVector, U10::Real, density_air::Real,
+    mp::ModelParameters)
+    α = mp.ventilation_factor
+    α > 0.0 || return K
+    λ = mp.ventilation_wavelength
+    a = 2π / λ
+    zmax = 3.0 / a
+    # Depth of the impermeable base of the flow.
+    D = Inf
+    z = 0.0
+    for i in eachindex(dz)
+        z >= zmax && break
+        if water[i] > WATER_TOLERANCE || density[i] >= mp.impermeable_density - D_TOLERANCE
+            D = z
+            break
+        end
+        z += dz[i]
+    end
+    P = α * density_air * U10^2      # surface pressure perturbation [Pa]
+    z = 0.0
+    for i in eachindex(dz)
+        z >= min(zmax, D) && break
+        zc = z + dz[i] / 2
+        r = grain_radius[i] * 1e-3
+        k = 3.0 * r^2 * exp(-0.013 * density[i])
+        shape = isfinite(D) ? (exp(-a * zc) - exp(-a * (2D - zc))) / (1.0 + exp(-2a * D)) : exp(-a * zc)
+        # Vertical Darcy flux, capped where Darcy's law stops holding: a pore Reynolds number
+        # ρ_a w d/μ above 1 (Bear, 1972), with d = 2r the grain diameter.
+        w = min(a * k * P / VISCOSITY_AIR * shape, VISCOSITY_AIR / (density_air * 2r))
+        K[i] += density_air * HEAT_CAPACITY_AIR * w / a
+        z += dz[i]
+    end
+    return K
 end

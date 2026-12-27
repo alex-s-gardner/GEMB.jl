@@ -88,6 +88,7 @@ const OPTION_FIELDS = (
     :blowing_snow_method,
     :crocus_handoff_law,
     :crocus_handoff_rule,
+    :conductivity_firn_method,
 )
 
 # `new_snow_method = :Constant` is Julia-only: it is absent from its tuple below, and its
@@ -103,7 +104,8 @@ const OPTION_VALUES = (
     (:Constant150, :Constant315, :Constant350, :Fausto, :FaustoFit, :Pahaut, :Kaspers,
      :KuipersMunneke, :vanKampenhout2017, :vanKampenhout2017SNOTEL),
     (:uniform, :grain_radius_threshold, :grain_radius_w_threshold),
-    (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019),
+    (:Sturm, :Calonne, :Calonne2019, :Calonne2019Air, :Marchenko2019, :SturmCalonne2019,
+     :SturmCalonne2019Age),
     (:constant, :CuffeyPaterson),
     (:water, :ice),
     (:Marbouty, :Arthern, :hybrid, :Taillandier2007, :FlannerZender2006),
@@ -114,6 +116,7 @@ const OPTION_VALUES = (
     (:none, :Crocus, :Keenan2021),
     (:GSFC2020, :Arthern),
     (:density, :rate_match),
+    (:Calonne2019, :Marchenko2019),
 )
 
 const N_OPTIONS = length(OPTION_FIELDS)
@@ -157,6 +160,9 @@ const NUMERIC_FIELDS = (
     :crocus_overburden_factor,
     :turbulent_wind_speed_min,
     :stable_richardson_max,
+    :conductivity_firn_age,
+    :ventilation_factor,
+    :ventilation_wavelength,
 )
 
 const N_NUMERIC = length(NUMERIC_FIELDS)
@@ -168,6 +174,8 @@ const FLAG_FIELDS = (
     :blowing_snow_sublimation,
     :destructive_metamorphism,
     :redeposition_temperature_taper,
+    :superimposed_ice,
+    :shortwave_surface_on_ice,
 )
 
 const N_FLAGS = length(FLAG_FIELDS)
@@ -234,6 +242,7 @@ function _build_parameters(dt::Float64, options::Vector{Cint}, numeric::Vector{F
         blowing_snow_method=o(15),
         crocus_handoff_law=o(16),
         crocus_handoff_rule=o(17),
+        conductivity_firn_method=o(18),
         density_ice=numeric[1],
         rain_temperature_threshold=numeric[2],
         emissivity=numeric[3],
@@ -270,11 +279,16 @@ function _build_parameters(dt::Float64, options::Vector{Cint}, numeric::Vector{F
         crocus_overburden_factor=numeric[34],
         turbulent_wind_speed_min=numeric[35],
         stable_richardson_max=numeric[36],
+        conductivity_firn_age=numeric[37],
+        ventilation_factor=numeric[38],
+        ventilation_wavelength=numeric[39],
         shortwave_subsurface_absorption=f(1),
         output_viscosity=f(2),
         blowing_snow_sublimation=f(3),
         destructive_metamorphism=f(4),
         redeposition_temperature_taper=f(5),
+        superimposed_ice=f(6),
+        shortwave_surface_on_ice=f(7),
         dt_divisors=GEMB.fast_divisors(round(Int, dt * 10000)) ./ 10000,
     )
 end
