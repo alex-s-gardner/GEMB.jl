@@ -1350,3 +1350,33 @@ end
     H1 = M1 * GEMB.specific_enthalpy(mp, T[1]) + W1 * GEMB.specific_enthalpy_water(mp)
     @test H1 <= (M1 + W1) * GEMB.specific_enthalpy(mp, GEMB.CtoK) + GEMB.E_TOLERANCE
 end
+
+@testset "Wet surface at the melting point under strong cooling" begin
+    # A wet snow cell at 273.15 K (25 g of water in 3.1 kg m-2 of snow) under air at −32 °C with
+    # 4.4 m s-1 of wind: the surface loses about 950 W m-2. The surface flux slope is zero at the
+    # melting point, so a sub-step sized with it took 1200 s and drew more heat than the water's
+    # latent heat and the cell's heat capacity hold. The column is the one that raised a
+    # DomainError in the enthalpy inverse on glacier tile N52_W130 (GEMB.jl 1.32.0).
+    T = [273.15, 271.67759172340203, 271.4885163324404, 273.14999999999986]
+    dz = [0.027384173558046374, 0.07005960317913319, 0.04435986528064376, 21.02704839423098]
+    ρ = [112.6390413239101, 113.33453378677208, 115.39080156657933, 916.7378685883543]
+    W = [0.025077631964680366, 0.0, 0.0, 0.0]
+    age = [0.5, 1.0, 2.0, 1000.0]
+    grain = [0.06299530692213517, 0.061193332898165746, 0.06449393070288154, 1.0]
+    sw = [9.503167605122702, 0.0, 0.0, 0.0]
+    cfs = GEMB.ClimateForcingStep(; dt=3600.0, temperature_air=241.08225951508967,
+        pressure_air=86177.16653367701, precipitation=3.322170623642137e-5,
+        wind_speed=4.369643490883499, shortwave_downward=71.29111013779429,
+        longwave_downward=128.43528267787946, vapor_pressure=24.788542227718082,
+        temperature_air_mean=271.0864909160123, wind_speed_mean=2.2460482407038147,
+        precipitation_mean=11771.65545461812, temperature_observation_height=2.0,
+        wind_observation_height=10.0, black_carbon_snow=0.08096450122911356)
+    mp = GEMB.ModelParameters(; dt_divisors=Float64.(GEMB.fast_divisors(3600 * 10000)) ./ 10000)
+    Tn = copy(T)
+    out = GEMB.calculate_temperature(Tn, copy(dz), copy(ρ), W[1], copy(grain), copy(sw), cfs, mp,
+        true; water=copy(W), age)
+    @test all(isfinite, Tn)
+    @test all(>(200.0), Tn[1:3])
+    @test Tn[1] < GEMB.CtoK             # the surface water froze and the cell cooled
+    @test Tn[end] == T[end]             # the reservoir is held
+end
