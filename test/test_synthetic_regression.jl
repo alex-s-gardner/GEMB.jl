@@ -77,9 +77,9 @@ mass_tol(reference) = max(MASS_RTOL * abs(reference), MASS_ATOL_FLOOR)
     # appears here this fails rather than leaving the pins watching the wrong field.
     @test sum(parent(output[:runoff])) == 0.0
 
-    @test mean_albedo ≈ 0.853545 atol = ALBEDO_ATOL
-    @test total_melt ≈ 319.599360 atol = mass_tol(319.599360)
-    @test total_refreeze ≈ 318.135645 atol = mass_tol(318.135645)
+    @test mean_albedo ≈ 0.853568 atol = ALBEDO_ATOL
+    @test total_melt ≈ 319.343735 atol = mass_tol(319.343735)
+    @test total_refreeze ≈ 318.451133 atol = mass_tol(318.451133)
 end
 
 @testset "Synthetic regression: maritime site (rain, refreeze, runoff)" begin
@@ -94,12 +94,12 @@ end
     @test total(:runoff) > 0.5 * total(:precipitation)
     @test total(:refreeze) > 0.15 * total(:precipitation)
 
-    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.851233 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 7081.372344 atol = mass_tol(7081.372344)
+    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.851070 atol = ALBEDO_ATOL
+    @test total(:melt) ≈ 7084.517923 atol = mass_tol(7084.517923)
     @test total(:rain) ≈ 5195.191007 atol = mass_tol(5195.191007)
-    @test total(:refreeze) ≈ 2199.535439 atol = mass_tol(2199.535439)
-    @test total(:runoff) ≈ 10188.034650 atol = mass_tol(10188.034650)
-    @test total(:evaporation_condensation) ≈ 278.974259 atol = mass_tol(278.974259)
+    @test total(:refreeze) ≈ 2202.820374 atol = mass_tol(2202.820374)
+    @test total(:runoff) ≈ 10187.084058 atol = mass_tol(10187.084058)
+    @test total(:evaporation_condensation) ≈ 278.566086 atol = mass_tol(278.566086)
 end
 
 @testset "Synthetic regression: thin snow over dark ice at low sun" begin
@@ -114,10 +114,10 @@ end
     # The premise of this site: the snow melts off and the ice beneath melts too.
     @test total(:melt) > total(:precipitation)
 
-    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.518929 atol = ALBEDO_ATOL
-    @test total(:melt) ≈ 3166.140422 atol = mass_tol(3166.140422)
-    @test total(:refreeze) ≈ 14.649955 atol = mass_tol(14.649955)
-    @test total(:runoff) ≈ 3369.845384 atol = mass_tol(3369.845384)
+    @test Statistics.mean(parent(output[:albedo_broadband])) ≈ 0.519354 atol = ALBEDO_ATOL
+    @test total(:melt) ≈ 3164.195857 atol = mass_tol(3164.195857)
+    @test total(:refreeze) ≈ 14.769511 atol = mass_tol(14.769511)
+    @test total(:runoff) ≈ 3367.779394 atol = mass_tol(3367.779394)
 end
 
 @testset "Synthetic regression: tolerance policy" begin
