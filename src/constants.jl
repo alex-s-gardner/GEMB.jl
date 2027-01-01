@@ -391,6 +391,10 @@ const THERMAL_EXPLICIT_SAFETY_FACTOR = 0.8
 # time-converged run, for a runtime within 1% of 0.5.
 const THERMAL_SURFACE_STEP_FRACTION = 0.25
 
+# Kelvin below the melting point at which the surface flux slope is taken to size the explicit
+# sub-step (see `_thermal_solve_ground!`): the slope is set to zero at the melting point itself.
+const THERMAL_SURFACE_SLOPE_OFFSET = 0.01
+
 
 # --- ImplicitThermal solver ---
 #

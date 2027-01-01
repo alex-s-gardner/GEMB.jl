@@ -244,8 +244,13 @@ function _thermal_solve_ground!(temperature::AbstractVector{Float64}, dz::Abstra
         max_safe_dt = min(max_safe_dt, Cmin[i] / (G[i] + G_prev))
         G_prev = G[i]
     end
+    # The surface flux slope is zero at the melting point, where the surface cannot warm further.
+    # A cell held there under a cooling surface leaves the melting point as soon as its water has
+    # frozen, so the step is sized with the slope just below it: sized with zero, one sub-step can
+    # take far more heat than the water's latent heat and the cell's heat capacity hold.
     Λ0 = if ns > 0
-        _surface_energy_balance_and_slope(T1, emissivity, sfc, cfs)[6]
+        _surface_energy_balance_and_slope(min(T1, CtoK - THERMAL_SURFACE_SLOPE_OFFSET),
+            emissivity, sfc, cfs)[6]
     else
         r = _ground_surface_fluxes_and_slopes(T1, emissivity, sfc, cfs, β)
         r[5] + r[6] + r[7]
